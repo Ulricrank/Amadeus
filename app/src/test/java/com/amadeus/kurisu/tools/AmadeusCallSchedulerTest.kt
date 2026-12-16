@@ -1,0 +1,136 @@
+package com.amadeus.kurisu.tools
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import com.amadeus.kurisu.core.audio.AudioSettingsRepository
+import com.amadeus.kurisu.core.notes.MyNotesRepository
+import com.amadeus.kurisu.core.tools.AmadeusCallScheduler
+import com.amadeus.kurisu.data.database.entities.AmadeusEventEntity
+import com.amadeus.kurisu.receiver.AmadeusCallAlarmReceiver
+import com.amadeus.kurisu.telephony.RealCallMonitor
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlin.random.Random
+
+class AmadeusCallSchedulerTest {
+
+    @Test
+    fun testRandomizedCallWindowBetween1And10MinutesAfterWorkEnd() {
+        val zone = ZoneId.of("Europe/Rome")
+        val workEnd1800 = LocalDateTime.of(2026, 12, 8, 18, 0).atZone(zone).toInstant().toEpochMilli()
+        val dentist1930 = LocalDateTime.of(2026, 12, 8, 19, 30).atZone(zone).toInstant().toEpochMilli()
+
+        val event = AmadeusEventEntity(
+            id = 42L,
+            title = "Dentista",
+            eventEpochMillis = dentist1930,
+            callReminderEnabled = true,
+            callWindowStartEpochMillis = workEnd1800,
+            callRandomMinMinutes = 1,
+            callRandomMaxMinutes = 10
+        )
+
+        val offsets = (0..30).map { seed ->
+            val callMs = AmadeusCallScheduler.computeScheduledCallMillis(event, random = Random(seed))
+            ((callMs - workEnd1800) / 60_000L).toInt()
+        }
+
+        assertTrue("All randomized offsets must fall inside [1..10] min: $offsets", offsets.all { it in 1..10 })
+        assertTrue("Multiple offsets should occur across seeds", offsets.distinct().size > 3)
+    }
+
+    @Test
+    fun testDefault15MinuteLeadAndExactFallbackBehavior() {
+        val now = 1_765_000_000_000L
+        val meeting = now + 60 * 60_000L
+        val event = AmadeusEventEntity(
+            id = 7L,
+            title = "Briefing SERN",
+            eventEpochMillis = meeting,
+            callReminderEnabled = true
+        )
+
+        val scheduledLead = AmadeusCallScheduler.computeScheduledCallMillis(event, nowMillis = now)
+        assertEquals(meeting - 15 * 60_000L, scheduledLead)
+
+        val context = mockk<Context>(relaxed = true)
+        val settingsRepo = mockk<AudioSettingsRepository>(relaxed = true)
+        val scheduler = AmadeusCallScheduler(context, settingsRepo)
+        scheduler.pendingIntentFactory = { _, _, _, _ -> mockk(relaxed = true) }
+
+        val recorded = mutableListOf<Pair<Boolean, Long>>()
+        scheduler.alarmSetter = { exact, trigger, _ ->
+            recorded.add(exact to trigger)
+        }
+        scheduler.exactAlarmCapabilityChecker = { true }
+        scheduler.scheduleEventCall(event, triggerAtMillisOverride = scheduledLead)
+
+        scheduler.exactAlarmCapabilityChecker = { false }
+        scheduler.scheduleEventCall(event, triggerAtMillisOverride = scheduledLead + 5_000L)
+
+        assertEquals(2, recorded.size)
+        assertTrue(recorded[0].first)
+        assertEquals(scheduledLead, recorded[0].second)
+        assertFalse(recorded[1].first)
+        assertEquals(scheduledLead + 5_000L, recorded[1].second)
+    }
+
+    @Test
+    fun testAlarmReceiverNeverInterruptsRealCallAndDefersBy3Minutes() {
+        val context = mockk<Context>(relaxed = true)
+        val intent = mockk<Intent>(relaxed = true) {
+            every { action } returns AmadeusCallScheduler.ACTION_AMADEUS_CALL_ALARM
+            every { getLongExtra(AmadeusCallScheduler.EXTRA_EVENT_ID, -1L) } returns -1L
+            every { getStringExtra(AmadeusCallScheduler.EXTRA_EVENT_TITLE) } returns "Dentista"
+            every { getStringExtra(AmadeusCallScheduler.EXTRA_EVENT_NOTES) } returns "Via Torino 12"
+            every { getLongExtra(AmadeusCallScheduler.EXTRA_EVENT_EPOCH_MILLIS, any()) } returns 1_765_003_600_000L
+        }
+
+        val realCallFlow = MutableStateFlow<RealCallMonitor.CallState>(RealCallMonitor.CallState.Active)
+        val monitor = mockk<RealCallMonitor>(relaxed = true) {
+            every { callState } returns realCallFlow
+        }
+        val scheduler = mockk<AmadeusCallScheduler>(relaxed = true) {
+            every { rescheduleInThreeMinutes(any(), any(), any(), any(), any()) } returns 1_765_000_180_000L
+        }
+        val notesRepo = mockk<MyNotesRepository>(relaxed = true)
+
+        var notifPosted = false
+        val receiver = AmadeusCallAlarmReceiver().apply {
+            realCallMonitor = monitor
+            callScheduler = scheduler
+            myNotesRepository = notesRepo
+            nowProvider = { 1_765_000_000_000L }
+            notificationPoster = { _, _, _, _, _, _ -> notifPosted = true }
+        }
+
+        // 1. Real call Active -> must NEVER show notification and MUST defer +3 min
+        receiver.handleAlarmReceive(context, intent)
+        assertFalse("Must NOT interrupt an Active real call", notifPosted)
+        verify(exactly = 1) {
+            scheduler.rescheduleInThreeMinutes(-1L, "Dentista", "Via Torino 12", 1_765_003_600_000L, 1_765_000_000_000L)
+        }
+
+        // 2. Real call Ringing -> also must defer +3 min
+        realCallFlow.value = RealCallMonitor.CallState.Ringing("+39000111222")
+        receiver.handleAlarmReceive(context, intent)
+        assertFalse("Must NOT interrupt a Ringing real call", notifPosted)
+        verify(exactly = 2) {
+            scheduler.rescheduleInThreeMinutes(-1L, "Dentista", "Via Torino 12", 1_765_003_600_000L, 1_765_000_000_000L)
+        }
+
+        // 3. Real call Idle -> posts FullScreenIntent notification cleanly
+        realCallFlow.value = RealCallMonitor.CallState.Idle
+        receiver.handleAlarmReceive(context, intent)
+        assertTrue("When Idle, Amadeus Calling notification must be surfaced", notifPosted)
+    }
+}

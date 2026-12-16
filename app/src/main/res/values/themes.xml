@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base Application Theme -->
+    <style name="Theme.AmadeusSystem" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0A0F0D</item>
+        <item name="android:statusBarColor">#FF000000</item>
+        <item name="android:navigationBarColor">#FF000000</item>
+    </style>
+
+    <!-- Splash Screen Theme (Android 12+ SplashScreen compat) -->
+    <style name="Theme.AmadeusSystem.SplashScreen" parent="Theme.AmadeusSystem">
+        <item name="android:windowBackground">#FF0A0F0D</item>
+    </style>
+</resources>

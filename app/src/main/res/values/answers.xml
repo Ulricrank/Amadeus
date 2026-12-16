@@ -1,0 +1,463 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="InconsistentArrays">
+    <array name="ans_hello">
+        <item>hello</item> <!-- raw-resource ID -->
+        <item>happy</item> <!-- mood -->
+        <item>@string/line_hello</item> <!-- subtitles -->
+    </array>
+    <array name="ans_daga_kotowaru">
+        <item>daga_kotowaru</item>
+        <item>annoyed</item>
+        <item>@string/line_but_i_refuse</item>
+    </array>
+    <array name="ans_devilish_pervert">
+        <item>devilish_pervert</item>
+        <item>angry</item>
+        <item>@string/line_devilish_pervert</item>
+    </array>
+    <array name="ans_i_guess">
+        <item>i_guess</item>
+        <item>indifferent</item>
+        <item>@string/line_i_guess</item>
+    </array>
+    <array name="ans_nice">
+        <item>nice</item>
+        <item>winking</item>
+        <item>@string/line_nice</item>
+    </array>
+    <array name="ans_pervert_confirmed">
+        <item>pervert_confirmed</item>
+        <item>pissed</item>
+        <item>@string/line_pervert_confirmed</item>
+    </array>
+    <array name="ans_sorry">
+        <item>sorry</item>
+        <item>sad</item>
+        <item>@string/line_sorry</item>
+    </array>
+    <array name="ans_sounds_tough">
+        <item>sounds_tough</item>
+        <item>side</item>
+        <item>@string/line_sounds_tough</item>
+    </array>
+    <array name="ans_this_guy_hopeless">
+        <item>this_guy_hopeless</item>
+        <item>disappointed</item>
+        <item>@string/line_this_guy_hopeless</item>
+    </array>
+    <array name="ans_christina">
+        <item>christina</item>
+        <item>annoyed</item>
+        <item>@string/line_christina</item>
+    </array>
+    <array name="ans_gah">
+        <item>gah</item>
+        <item>indifferent</item>
+        <item>@string/line_gah</item>
+    </array>
+    <array name="ans_dont_add_tina">
+        <item>dont_add_tina</item>
+        <item>angry</item>
+        <item>@string/line_dont_add_tina</item>
+    </array>
+    <array name="ans_why_christina">
+        <item>why_christina</item>
+        <item>pissed</item>
+        <item>@string/line_why_christina</item>
+    </array>
+    <array name="ans_who_the_hell_christina">
+        <item>who_the_hell_christina</item>
+        <item>pissed</item>
+        <item>@string/line_who_the_hell_christina</item>
+    </array>
+    <array name="ans_ask_me_whatever">
+        <item>ask_me_whatever</item>
+        <item>happy</item>
+        <item>@string/line_ask_me_whatever</item>
+    </array>
+    <array name="ans_could_i_help">
+        <item>could_i_help</item>
+        <item>happy</item>
+        <item>@string/line_could_i_help</item>
+    </array>
+    <array name="ans_what_do_you_want">
+        <item>what_do_you_want</item>
+        <item>happy</item>
+        <item>@string/line_what_do_you_want</item>
+    </array>
+    <array name="ans_what_is_it">
+        <item>what_is_it</item>
+        <item>happy</item>
+        <item>@string/line_what_is_it</item>
+    </array>
+    <array name="ans_heheh">
+        <item>heheh</item>
+        <item>winking</item>
+        <item>@string/line_heheh</item>
+    </array>
+    <array name="ans_huh_why_say">
+        <item>huh_why_say</item>
+        <item>sided_worried</item>
+        <item>@string/line_huh_why_say</item>
+    </array>
+    <array name="ans_you_sure">
+        <item>you_sure</item>
+        <item>sided_worried</item>
+        <item>@string/line_you_sure</item>
+    </array>
+    <array name="ans_nice_to_meet_okabe">
+        <item>nice_to_meet_okabe</item>
+        <item>sided_pleasant</item>
+        <item>@string/line_nice_to_meet_okabe</item>
+    </array>
+    <array name="ans_look_forward_to_working">
+        <item>look_forward_to_working</item>
+        <item>happy</item>
+        <item>@string/line_look_forward_to_working</item>
+    </array>
+    <array name="ans_senpai_question">
+        <item>senpai_question</item>
+        <item>side</item>
+        <item>@string/line_senpai_question</item>
+    </array>
+    <array name="ans_senpai_questionmark">
+        <item>senpai_questionmark</item>
+        <item>side</item>
+        <item>@string/line_senpai_question_mark</item>
+    </array>
+    <array name="ans_senpai_what_we_talkin">
+        <item>senpai_what_we_talkin</item>
+        <item>sided_worried</item>
+        <item>@string/line_senpai_what_we_talkin</item>
+    </array>
+    <array name="ans_senpai_who_is_this">
+        <item>senpai_who_is_this</item>
+        <item>normal</item>
+        <item>@string/line_senpai_who_is_this</item>
+    </array>
+    <array name="ans_senpai_please_dont_tell">
+        <item>senpai_please_dont_tell</item>
+        <item>blush</item>
+        <item>@string/line_senpai_please_dont_tell</item>
+    </array>
+    <array name="ans_still_not_happy">
+        <item>still_not_happy</item>
+        <item>blush</item>
+        <item>@string/line_still_not_happy</item>
+    </array>
+    <array name="ans_dont_call_me_like_that">
+        <item>dont_call_me_like_that</item>
+        <item>angry</item>
+        <item>@string/line_dont_call_me_like_that</item>
+    </array>
+    <array name="ans_tm_nonsense">
+        <item>tm_nonsense</item>
+        <item>disappointed</item>
+        <item>@string/line_tm_nonsense</item>
+    </array>
+    <array name="ans_tm_scientist_no_evidence">
+        <item>tm_scientist_no_evidence</item>
+        <item>normal</item>
+        <item>@string/line_tm_scientist_no_evidence</item>
+    </array>
+    <array name="ans_tm_we_dont_know">
+        <item>tm_we_dont_know</item>
+        <item>normal</item>
+        <item>@string/line_tm_we_dont_know</item>
+    </array>
+    <array name="ans_tm_you_said">
+        <item>tm_you_said</item>
+        <item>sided_worried</item>
+        <item>@string/line_tm_you_said</item>
+    </array>
+    <array name="ans_humans_software">
+        <item>humans_software</item>
+        <item>normal</item>
+        <item>@string/line_humans_software</item>
+    </array>
+    <array name="ans_memory_complex">
+        <item>memory_complex</item>
+        <item>indifferent</item>
+        <item>@string/line_memory_complex</item>
+    </array>
+    <array name="ans_secret_diary">
+        <item>secret_diary</item>
+        <item>indifferent</item>
+        <item>@string/line_secret_diary</item>
+    </array>
+    <array name="ans_modifying_memories_impossible">
+        <item>modifying_memories_impossible</item>
+        <item>indifferent</item>
+        <item>@string/line_modifying_memories_impossible</item>
+    </array>
+    <array name="ans_memories_christina">
+        <item>memories_christina</item>
+        <item>winking</item>
+        <item>@string/line_memories_christina</item>
+    </array>
+    <array name="ans_gah_extended">
+        <item>gah_extended</item>
+        <item>blush</item>
+        <item>@string/line_gah_extended</item>
+    </array>
+    <array name="ans_should_christina">
+        <item>should_christina</item>
+        <item>pissed</item>
+        <item>@string/line_should_christina</item>
+    </array>
+    <array name="ans_ok">
+        <item>ok</item>
+        <item>happy</item>
+        <item>@string/line_ok</item>
+    </array>
+    <array name="ans_tm_not_possible">
+        <item>tm_not_possible</item>
+        <item>disappointed</item>
+        <item>@string/line_tm_not_possible</item>
+    </array>
+    <array name="ans_pleased_to_meet_you">
+        <item>pleased_to_meet_you</item>
+        <item>sided_pleasant</item>
+        <item>@string/line_pleased_to_meet_you</item>
+    </array>
+    <array name="ans_pervert_idiot_wanttodie">
+        <item>pervert_idiot_wanttodie</item>
+        <item>angry</item>
+        <item>@string/line_pervert_idiot_wanttodie</item>
+    </array>
+    <array name="ans_leskinen_awesome">
+        <item>leskinen_awesome</item>
+        <item>winking</item>
+        <item>@string/line_Leskinen_awesome</item>
+    </array>
+    <array name="ans_leskinen_nice">
+        <item>leskinen_nice</item>
+        <item>winking</item>
+        <item>@string/line_Leskinen_nice</item>
+    </array>
+    <array name="ans_leskinen_oh_no">
+        <item>leskinen_oh_no</item>
+        <item>winking</item>
+        <item>@string/line_Leskinen_oh_no</item>
+    </array>
+    <array name="ans_leskinen_shaman">
+        <item>leskinen_shaman</item>
+        <item>winking</item>
+        <item>@string/line_Leskinen_shaman</item>
+    </array>
+    <array name="ans_leskinen_holy_cow">
+        <item>leskinen_holy_cow</item>
+        <item>winking</item>
+        <item>@string/line_Leskinen_holy_cow</item>
+    </array>
+    <array name="ans_nice_to_meet_you">
+        <item>nice_to_meet_you</item>
+        <item>happy</item>
+        <item>@string/line_nice_to_meet_you</item>
+    </array>
+    <array name="ans_makise_kurisu_desu">
+        <item>makise_kurisu_desu</item>
+        <item>happy</item>
+        <item>@string/line_makise_kurisu_desu</item>
+    </array>
+    <array name="ans_huh">
+        <item>huh</item>
+        <item>annoyed</item>
+        <item>@string/line_huh</item>
+    </array>
+    <array name="ans_hhuh">
+        <item>hhuh</item>
+        <item>annoyed</item>
+        <item>@string/line_hhuh</item>
+    </array>
+    <array name="ans_what_are_you_talking_about">
+        <item>what_are_you_talking_about</item>
+        <item>annoyed</item>
+        <item>@string/line_what_are_you_talking_about</item>
+    </array>
+    <array name="ans_why_have_we_met_before">
+        <item>why_have_we_met_before</item>
+        <item>sided_worried</item>
+        <item>@string/line_why_have_we_met_before</item>
+    </array>
+    <array name="ans_time_travel_is_possible_theory_of_relativity">
+        <item>time_travel_is_possible_theory_of_relativity</item>
+        <item>normal</item>
+        <item>@string/line_time_travel_is_possible_theory_of_relativity</item>
+    </array>
+    <array name="ans_came_from_the_future">
+        <item>came_from_the_future</item>
+        <item>sided_worried</item>
+        <item>@string/line_came_from_the_future</item>
+    </array>
+    <array name="ans_cosmic_string_definition">
+        <item>cosmic_string_definition</item>
+        <item>normal</item>
+        <item>@string/line_cosmic_string_definition</item>
+    </array>
+    <array name="ans_cosmic_string_size">
+        <item>cosmic_string_size</item>
+        <item>normal</item>
+        <item>@string/line_cosmic_string_size</item>
+    </array>
+    <array name="ans_cosmic_string_distorts_space_time">
+        <item>cosmic_string_distorts_space_time</item>
+        <item>normal</item>
+        <item>@string/line_cosmic_string_distorts_space_time</item>
+    </array>
+    <array name="ans_cosmic_string_time_flow">
+        <item>cosmic_string_time_flow</item>
+        <item>normal</item>
+        <item>@string/line_cosmic_string_time_flow</item>
+    </array>
+    <array name="ans_cosmic_string_deficit_jump">
+        <item>cosmic_string_deficit_jump</item>
+        <item>normal</item>
+        <item>@string/line_cosmic_string_deficit_jump</item>
+    </array>
+    <array name="ans_cosmic_string_not_superstring">
+        <item>cosmic_string_not_superstring</item>
+        <item>normal</item>
+        <item>@string/line_cosmic_string_not_superstring</item>
+    </array>
+    <array name="ans_wormholes_tunnel">
+        <item>wormholes_tunnel</item>
+        <item>normal</item>
+        <item>@string/line_wormholes_tunnel</item>
+    </array>
+    <array name="ans_wormholes_collapse">
+        <item>wormholes_collapse</item>
+        <item>normal</item>
+        <item>@string/line_wormholes_collapse</item>
+    </array>
+    <array name="ans_wormholes_stabilizing">
+        <item>wormholes_stabilizing</item>
+        <item>normal</item>
+        <item>@string/line_wormholes_stabilizing</item>
+    </array>
+    <array name="ans_wormholes_simple">
+        <item>wormholes_simple</item>
+        <item>normal</item>
+        <item>@string/line_wormholes_simple</item>
+    </array>
+    <array name="ans_wormholes_urashima_effect">
+        <item>wormholes_urashima_effect</item>
+        <item>normal</item>
+        <item>@string/line_wormholes_urashima_effect</item>
+    </array>
+    <array name="ans_time_travel_impossible">
+        <item>time_travel_impossible</item>
+        <item>normal</item>
+        <item>@string/line_time_travel_impossible</item>
+    </array>
+    <array name="ans_time_travel_other_factors">
+        <item>time_travel_other_factors</item>
+        <item>normal</item>
+        <item>@string/line_time_travel_other_factors</item>
+    </array>
+    <array name="ans_paradox_not_family_tree">
+        <item>paradox_not_family_tree</item>
+        <item>sided_worried</item>
+        <item>@string/line_paradox_not_family_tree</item>
+    </array>
+    <array name="ans_paradox_danger">
+        <item>paradox_danger</item>
+        <item>sided_worried</item>
+        <item>@string/line_paradox_danger</item>
+    </array>
+    <array name="ans_paradox_thought_experiment">
+        <item>paradox_thought_experiment</item>
+        <item>normal</item>
+        <item>@string/line_paradox_thought_experiment</item>
+    </array>
+    <array name="ans_paradox_impossible">
+        <item>paradox_impossible</item>
+        <item>normal</item>
+        <item>@string/line_paradox_impossible</item>
+    </array>
+    <array name="ans_who_is_zombie">
+        <item>who_is_zombie</item>
+        <item>sided_angry</item>
+        <item>@string/line_who_is_zombie</item>
+    </array>
+    <array name="ans_you_idiot">
+        <item>you_idiot</item>
+        <item>angry</item>
+        <item>@string/line_you_idiot</item>
+    </array>
+    <array name="ans_hentai_thoughts">
+        <item>hentai_thoughts</item>
+        <item>disappointed</item>
+        <item>@string/line_hentai_thoughts</item>
+    </array>
+    <array name="ans_share_knowledge_not_hentai">
+        <item>share_knowledge_not_hentai</item>
+        <item>annoyed</item>
+        <item>@string/line_share_knowledge_not_hentai</item>
+    </array>
+    <array name="ans_stop_adding_tina">
+        <item>stop_adding_tina</item>
+        <item>angry</item>
+        <item>@string/line_stop_adding_tina</item>
+    </array>
+    <array name="ans_use_my_real_name">
+        <item>use_my_real_name</item>
+        <item>back</item>
+        <item>@string/line_use_my_real_name</item>
+    </array>
+    <array name="ans_no_more_hentai">
+        <item>no_more_hentai</item>
+        <item>angry</item>
+        <item>@string/line_no_more_hentai</item>
+    </array>
+    <array name="ans_eh_yes">
+        <item>eh_yes</item>
+        <item>blush</item>
+        <item>@string/line_eh_yes</item>
+    </array>
+    <array name="ans_doctor_nakabachi">
+        <item>doctor_nakabachi</item>
+        <item>sided_surprised</item>
+        <item>@string/line_doctor_nakabachi</item>
+    </array>
+    <array name="ans_uh_what">
+        <item>uh_what</item>
+        <item>sided_worried</item>
+        <item>@string/line_uh_what</item>
+    </array>
+    <array name="ans_when_did_i_become_your_assistant">
+        <item>when_did_i_become_your_assistant</item>
+        <item>sided_angry</item>
+        <item>@string/line_when_did_i_become_your_assistant</item>
+    </array>
+    <array name="ans_dont_call_me_your_assistant">
+        <item>dont_call_me_your_assistant</item>
+        <item>angry</item>
+        <item>@string/line_dont_call_me_your_assistant</item>
+    </array>
+    <array name="ans_when_did_i_become_your_assistant_2">
+        <item>when_did_i_become_your_assistant_2</item>
+        <item>angry</item>
+        <item>@string/line_when_did_i_become_your_assistant_2</item>
+    </array>
+    <array name="ans_why_are_you_glaring_at_me">
+        <item>why_are_you_glaring_at_me</item>
+        <item>angry</item>
+        <item>@string/line_why_are_you_glaring_at_me</item>
+    </array>
+    <array name="ans_doctor_nakabachi_2">
+        <item>doctor_nakabachi</item>
+        <item>sided_surprised</item>
+        <item>@string/line_doctor_nakabachi_2</item>
+    </array>
+    <array name="ans_organization_whats_that">
+        <item>organization_whats_that</item>
+        <item>sided_worried</item>
+        <item>@string/line_organization_whats_that</item>
+    </array>
+    <array name="ans_all_is_daijoubu">
+        <item>all_is_daijoubu</item>
+        <item>sided_blush</item>
+        <item>@string/line_all_is_daijoubu</item>
+    </array>
+</resources>

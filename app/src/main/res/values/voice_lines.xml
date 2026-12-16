@@ -1,0 +1,258 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="vl_no_tina">
+        <item>obj_christina</item> <!-- object of user's speech -->
+        <item>subj_christina</item> <!-- subject -->
+        <item>false</item> <!-- was it a question? 'true'/'false' or 'both' if doesn't matter -->
+        <!-- christina's possible answers -->
+        <item>ans_christina</item>
+        <item>ans_why_christina</item>
+        <item>ans_should_christina</item>
+        <item>ans_dont_add_tina</item>
+        <item>ans_stop_adding_tina</item>
+    </string-array>
+    <string-array name="vl_name">
+        <item>obj_christina</item>
+        <item>subj_name</item>
+        <item>true</item>
+        <!-- -->
+        <item>ans_pleased_to_meet_you</item>
+        <item>ans_makise_kurisu_desu</item>
+    </string-array>
+    <string-array name="vl_greeting">
+        <item>obj_christina</item>
+        <item>subj_greeting</item>
+        <item>false</item>
+        <!-- -->
+        <item>ans_hello</item>
+        <item>ans_nice_to_meet_you</item>
+        <item>ans_pleased_to_meet_you</item>
+        <item>ans_look_forward_to_working</item>
+    </string-array>
+    <string-array name="vl_hi_okabe">
+        <item>obj_me</item>
+        <item>subj_okarin</item>
+        <item>false</item>
+        <!-- -->
+        <item>ans_nice_to_meet_okabe</item>
+        <item>ans_senpai_who_is_this</item>
+    </string-array>
+    <string-array name="vl_abilities">
+        <item>obj_christina</item>
+        <item>subj_abilities</item>
+        <item>true</item>
+        <!-- -->
+        <item>ans_ask_me_whatever</item>
+    </string-array>
+    <string-array name="vl_time_travel">
+        <item>obj_christina</item>
+        <item>subj_time_machine</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_tm_nonsense</item>
+        <item>ans_tm_not_possible</item>
+        <item>ans_tm_we_dont_know</item>
+        <item>ans_tm_you_said</item>
+        <item>ans_time_travel_is_possible_theory_of_relativity</item>
+        <item>ans_time_travel_impossible</item>
+        <item>ans_time_travel_other_factors</item>
+    </string-array>
+    <string-array name="vl_memory">
+        <item>obj_christina</item>
+        <item>subj_memory</item>
+        <item>true</item>
+        <!-- -->
+        <item>ans_modifying_memories_impossible</item>
+        <item>ans_memory_complex</item>
+        <item>ans_humans_software</item>
+    </string-array>
+    <string-array name="vl_organization">
+        <item>obj_christina</item>
+        <item>subj_organization</item>
+        <item>true</item>
+        <!-- -->
+        <item>ans_hhuh</item>
+        <item>ans_what_are_you_talking_about</item>
+        <item>ans_organization_whats_that</item>
+    </string-array>
+    <string-array name="vl_know_me">
+        <item>obj_me</item>
+        <item>subj_know_me</item>
+        <item>true</item>
+        <!-- -->
+        <item>ans_why_have_we_met_before</item>
+    </string-array>
+    <string-array name="vl_im_from_the_future">
+        <item>obj_me</item>
+        <item>subj_future</item>
+        <item>false</item>
+        <!-- -->
+        <item>ans_came_from_the_future</item>
+    </string-array>
+    <string-array name="vl_cosmic_strings">
+        <item>obj_christina</item>
+        <item>subj_cosmic_strings</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_cosmic_string_definition</item>
+        <item>ans_cosmic_string_size</item>
+        <item>ans_cosmic_string_distorts_space_time</item>
+        <item>ans_cosmic_string_time_flow</item>
+        <item>ans_cosmic_string_deficit_jump</item>
+        <item>ans_cosmic_string_not_superstring</item>
+    </string-array>
+    <string-array name="vl_wormholes">
+        <item>obj_christina</item>
+        <item>subj_wormholes</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_wormholes_tunnel</item>
+        <item>ans_wormholes_collapse</item>
+        <item>ans_wormholes_stabilizing</item>
+        <item>ans_wormholes_simple</item>
+        <item>ans_wormholes_urashima_effect</item>
+    </string-array>
+    <string-array name="vl_paradox">
+        <item>obj_christina</item>
+        <item>subj_time_paradox</item>
+        <item>true</item>
+        <!-- -->
+        <item>ans_paradox_not_family_tree</item>
+        <item>ans_paradox_danger</item>
+        <item>ans_paradox_thought_experiment</item>
+        <item>ans_paradox_impossible</item>
+    </string-array>
+    <string-array name="vl_zombie">
+        <item>obj_christina</item>
+        <item>subj_zombie</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_dont_call_me_like_that</item>
+        <item>ans_who_is_zombie</item>
+        <item>ans_use_my_real_name</item>
+    </string-array>
+    <string-array name="vl_forbidden_names">
+        <item>obj_christina</item>
+        <item>subj_forbidden_names</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_dont_call_me_like_that</item>
+        <item>ans_use_my_real_name</item>
+    </string-array>
+    <string-array name="vl_hentai">
+        <item>obj_christina</item>
+        <item>subj_hentai</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_you_idiot</item>
+        <item>ans_devilish_pervert</item>
+        <item>ans_pervert_confirmed</item>
+        <item>ans_pervert_idiot_wanttodie</item>
+        <item>ans_hentai_thoughts</item>
+    </string-array>
+    <string-array name="vl_help_me">
+        <item>obj_me</item>
+        <item>subj_help</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_share_knowledge_not_hentai</item>
+        <item>ans_ask_me_whatever</item>
+        <item>ans_what_do_you_want</item>
+        <item>ans_what_is_it</item>
+    </string-array>
+    <string-array name="vl_dont_call_me_perv">
+        <item>obj_christina</item>
+        <item>subj_perv</item>
+        <item>false</item>
+        <!-- -->
+        <item>ans_no_more_hentai</item>
+    </string-array>
+    <string-array name="vl_ok">
+        <item>system</item>
+        <item>OK</item>
+        <item>false</item>
+        <!-- -->
+        <item>ans_eh_yes</item>
+        <item>ans_ok</item>
+    </string-array>
+    <string-array name="vl_nakabachi">
+        <item>obj_christina</item>
+        <item>subj_nakabachi</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_doctor_nakabachi</item>
+        <item>ans_doctor_nakabachi_2</item>
+    </string-array>
+    <string-array name="vl_empty">
+        <item>system</item>
+        <item>EMPTY</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_ask_me_whatever</item>
+        <item>ans_what_do_you_want</item>
+        <item>ans_what_is_it</item>
+        <item>ans_heheh</item>
+        <item>ans_huh_why_say</item>
+        <item>ans_you_sure</item>
+        <item>ans_uh_what</item>
+    </string-array>
+    <string-array name="vl_assistant">
+        <item>obj_christina</item>
+        <item>subj_assistant</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_when_did_i_become_your_assistant</item>
+        <item>ans_dont_call_me_your_assistant</item>
+        <item>ans_when_did_i_become_your_assistant_2</item>
+    </string-array>
+    <string-array name="vl_sorry">
+        <item>system</item>
+        <item>ERROR</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_sorry</item>
+    </string-array>
+    <string-array name="vl_daga_kotowaru">
+        <item>system</item>
+        <item>NO_PERMISSION</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_daga_kotowaru</item>
+    </string-array>
+    <string-array name="vl_hello">
+        <item>system</item>
+        <item>HELLO</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_hello</item>
+    </string-array>
+    <string-array name="vl_shaman_preparation">
+        <item>system</item>
+        <item>SHAMAN_PREPARATION</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_gah_extended</item>
+        <item>ans_gah</item>
+    </string-array>
+    <string-array name="vl_christina_rage">
+        <item>system</item>
+        <item>CHRISTINA_RAGE</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_use_my_real_name</item>
+    </string-array>
+    <string-array name="vl_afk">
+        <item>system</item>
+        <item>AFK</item>
+        <item>both</item>
+        <!-- -->
+        <item>ans_why_are_you_glaring_at_me</item>
+    </string-array>
+    <string-array name="vl_whats_wrong">
+        <item>obj_christina</item>
+        <item>subj_wrong</item>
+        <item>true</item>
+        <!-- -->
+        <item>ans_all_is_daijoubu</item>
+    </string-array>
+</resources>

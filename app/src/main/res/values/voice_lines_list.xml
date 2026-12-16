@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <array name="voice_lines">
+        <item>@array/vl_greeting</item>
+        <item>@array/vl_name</item>
+        <item>@array/vl_no_tina</item>
+        <item>@array/vl_hi_okabe</item>
+        <item>@array/vl_abilities</item>
+        <item>@array/vl_time_travel</item>
+        <item>@array/vl_memory</item>
+        <item>@array/vl_organization</item>
+        <item>@array/vl_know_me</item>
+        <item>@array/vl_im_from_the_future</item>
+        <item>@array/vl_cosmic_strings</item>
+        <item>@array/vl_wormholes</item>
+        <item>@array/vl_paradox</item>
+        <item>@array/vl_zombie</item>
+        <item>@array/vl_hentai</item>
+        <item>@array/vl_forbidden_names</item>
+        <item>@array/vl_help_me</item>
+        <item>@array/vl_dont_call_me_perv</item>
+        <item>@array/vl_ok</item>
+        <item>@array/vl_nakabachi</item>
+        <item>@array/vl_empty</item>
+        <item>@array/vl_assistant</item>
+        <item>@array/vl_sorry</item>
+        <item>@array/vl_daga_kotowaru</item>
+        <item>@array/vl_hello</item>
+        <item>@array/vl_shaman_preparation</item>
+        <item>@array/vl_christina_rage</item>
+        <item>@array/vl_afk</item>
+        <item>@array/vl_whats_wrong</item>
+    </array>
+</resources>

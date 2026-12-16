@@ -1,0 +1,229 @@
+package com.amadeus.kurisu.ui
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.amadeus.kurisu.assets.AssetImporter
+import com.amadeus.kurisu.assets.AssetRepository
+import com.amadeus.kurisu.assets.KurisuFrameCache
+import com.amadeus.kurisu.core.security.BiometricAuthManager
+import com.amadeus.kurisu.quicktiles.AmadeusQuickTileService
+import com.amadeus.kurisu.telephony.SpamBlacklistRepository
+import com.amadeus.kurisu.ui.screens.call.KurisuCallScreen
+import com.amadeus.kurisu.ui.screens.main.MainScreen
+import com.amadeus.kurisu.ui.screens.main.MainViewModel
+import com.amadeus.kurisu.ui.screens.notes.MyNotesScreen
+import com.amadeus.kurisu.ui.screens.onboarding.OnboardingSetupScreen
+import com.amadeus.kurisu.ui.screens.permissions.PermissionsAndBlacklistScreen
+import com.amadeus.kurisu.ui.screens.splash.SplashScreen
+import com.amadeus.kurisu.ui.theme.AmadeusTheme
+import com.amadeus.kurisu.ui.theme.DeepBlack
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var biometricAuthManager: BiometricAuthManager
+
+    @Inject
+    lateinit var assetRepository: AssetRepository
+
+    @Inject
+    lateinit var kurisuFrameCache: KurisuFrameCache
+
+    @Inject
+    lateinit var spamRepository: SpamBlacklistRepository
+
+    private val mainViewModel: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // ── Import and verify external assets on background thread ────────────
+        lifecycleScope.launch(Dispatchers.IO) {
+            AssetImporter.importAll(applicationContext)
+            assetRepository.verifyAndSignalLoaded()
+        }
+
+        handleIncomingIntent(intent)
+
+        setContent {
+            AmadeusTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = DeepBlack
+                ) {
+                    AmadeusNavHost(
+                        mainViewModel = mainViewModel,
+                        frameCache = kurisuFrameCache,
+                        spamRepository = spamRepository,
+                        onExitApp = { finish() }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mainViewModel.onHostResumed()
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == AmadeusQuickTileService.ACTION_QUICK_TALK) {
+            mainViewModel.triggerQuickTalkEntry()
+        }
+    }
+}
+
+@Composable
+fun AmadeusNavHost(
+    mainViewModel: MainViewModel,
+    frameCache: KurisuFrameCache,
+    spamRepository: SpamBlacklistRepository,
+    onExitApp: () -> Unit = {},
+) {
+    val navController = rememberNavController()
+    val audioSettings by mainViewModel.audioSettings.collectAsStateWithLifecycle()
+    val quickTalkTrigger by mainViewModel.quickTalkTrigger.collectAsStateWithLifecycle()
+
+    LaunchedEffect(quickTalkTrigger) {
+        if (quickTalkTrigger > 0L && !mainViewModel.shouldShowOnboarding()) {
+            navController.navigate("main") {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    NavHost(
+        navController = navController,
+        startDestination = "splash",
+        enterTransition = { fadeIn(animationSpec = tween(280)) },
+        exitTransition = { fadeOut(animationSpec = tween(220)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(260)) },
+        popExitTransition = { fadeOut(animationSpec = tween(220)) }
+    ) {
+        composable("splash") {
+            SplashScreen(
+                viewModel = mainViewModel,
+                onComplete = {
+                    val target = if (mainViewModel.shouldShowOnboarding()) "onboarding" else "main"
+                    navController.navigate(target) {
+                        launchSingleTop = true
+                    }
+                },
+                onExitApp = onExitApp
+            )
+        }
+
+        composable("onboarding") {
+            OnboardingSetupScreen(
+                viewModel = mainViewModel,
+                onFinishOnboarding = {
+                    navController.navigate("main") {
+                        popUpTo("splash") { inclusive = false }
+                        launchSingleTop = true
+                    }
+                }
+            )
+        }
+
+        composable("main") {
+            MainScreen(
+                viewModel = mainViewModel,
+                frameCache = frameCache,
+                onNavigateToPermissions = {
+                    navController.navigate("permissions")
+                },
+                onNavigateToCall = {
+                    navController.navigate("call")
+                },
+                onNavigateToMyNotes = { tabIndex, calendarView ->
+                    navController.navigate("mynotes?tab=$tabIndex&calendar=$calendarView")
+                },
+                onDisconnectSession = {
+                    mainViewModel.disconnectLiveSession()
+                    navController.popBackStack("splash", inclusive = false)
+                }
+            )
+        }
+
+        composable(
+            route = "mynotes?tab={tab}&calendar={calendar}",
+            arguments = listOf(
+                navArgument("tab") {
+                    type = NavType.IntType
+                    defaultValue = 0
+                },
+                navArgument("calendar") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val initialTab = backStackEntry.arguments?.getInt("tab") ?: 0
+            val initialCal = backStackEntry.arguments?.getBoolean("calendar") ?: false
+            MyNotesScreen(
+                viewModel = mainViewModel,
+                initialTab = initialTab,
+                initialCalendarView = initialCal,
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("call") {
+            KurisuCallScreen(
+                viewModel = mainViewModel,
+                frameCache = frameCache,
+                onEndCall = {
+                    navController.popBackStack()
+                }
+            )
+        }
+
+        composable("permissions") {
+            PermissionsAndBlacklistScreen(
+                spamRepository = spamRepository,
+                mainViewModel = mainViewModel,
+                reactionDelayMs = audioSettings.reactionDelayMs,
+                onReactionDelayChange = { delayMs ->
+                    mainViewModel.setReactionDelayMs(delayMs)
+                },
+                onPermissionsUpdated = {
+                    mainViewModel.onHostResumed()
+                },
+                onNavigateBack = {
+                    navController.popBackStack()
+                }
+            )
+        }
+    }
+}

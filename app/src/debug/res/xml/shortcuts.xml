@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="talk_to_kurisu"
+        android:enabled="true"
+        android:icon="@drawable/ic_mic_tile"
+        android:shortcutShortLabel="@string/shortcut_talk_short"
+        android:shortcutLongLabel="@string/shortcut_talk_long">
+        <intent
+            android:action="com.amadeus.kurisu.ACTION_QUICK_TALK"
+            android:targetPackage="com.amadeus.kurisu.online.debug"
+            android:targetClass="com.amadeus.kurisu.ui.MainActivity" />
+    </shortcut>
+</shortcuts>

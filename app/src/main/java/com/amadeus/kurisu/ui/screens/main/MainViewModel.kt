@@ -1,0 +1,1449 @@
+package com.amadeus.kurisu.ui.screens.main
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.amadeus.kurisu.R
+import com.amadeus.kurisu.assets.AssetRepository
+import com.amadeus.kurisu.assets.KurisuDrawableCatalog
+import com.amadeus.kurisu.core.audio.AndroidTtsEngine
+import com.amadeus.kurisu.core.audio.AudioPipelineEvent
+import com.amadeus.kurisu.core.audio.AudioPipelineManager
+import com.amadeus.kurisu.core.audio.AudioSettingsRepository
+import com.amadeus.kurisu.core.audio.AudioSettingsState
+import com.amadeus.kurisu.core.audio.CaptureMode
+import com.amadeus.kurisu.core.audio.EchoBufferCoordinator
+import com.amadeus.kurisu.core.audio.OnnxVoiceEntry
+import com.amadeus.kurisu.core.audio.OnnxVoiceLibraryManager
+import com.amadeus.kurisu.core.audio.SentenceStreamBuffer
+import com.amadeus.kurisu.core.audio.TtsEngine
+import com.amadeus.kurisu.core.audio.VoiceEngineChoice
+import com.amadeus.kurisu.core.audio.VoiceRouterTtsEngine
+import com.amadeus.kurisu.core.llm.AiEngineMode
+import com.amadeus.kurisu.core.llm.GeminiApiLlmBackend
+import com.amadeus.kurisu.core.llm.KurisuMood
+import com.amadeus.kurisu.core.llm.KurisuPose
+import com.amadeus.kurisu.core.llm.LlmBackend
+import com.amadeus.kurisu.core.llm.LlmPromptBuilder
+import com.amadeus.kurisu.core.llm.LlmTurnInput
+import com.amadeus.kurisu.core.llm.UserProfile
+import com.amadeus.kurisu.core.llm.UserProfileRepository
+import com.amadeus.kurisu.core.memory.MemoryOrchestrator
+import com.amadeus.kurisu.core.memory.MemoryStats
+import com.amadeus.kurisu.core.mood.KurisuPoseAndMoodController
+import com.amadeus.kurisu.core.mood.KurisuVisualState
+import com.amadeus.kurisu.core.mood.KurisuVisualStateMachine
+import com.amadeus.kurisu.core.mood.KurisuVisualTarget
+import com.amadeus.kurisu.core.mood.PatienceCounter
+import com.amadeus.kurisu.core.security.ApiKeyManager
+import com.amadeus.kurisu.core.tools.EnginePrivacyPolicy
+import com.amadeus.kurisu.core.tools.LocalMacroFastPath
+import com.amadeus.kurisu.core.tools.ToolCall
+import com.amadeus.kurisu.core.tools.ToolRouter
+import com.amadeus.kurisu.data.database.dao.ChatSessionDao
+import com.amadeus.kurisu.data.database.dao.ConversationDao
+import com.amadeus.kurisu.data.database.entities.ChatSessionEntity
+import com.amadeus.kurisu.data.database.entities.ConversationMessage
+import com.amadeus.kurisu.service.AmadeusServiceActions
+import com.amadeus.kurisu.service.WakeWordService
+import com.amadeus.kurisu.telephony.RealCallMonitor
+import com.amadeus.kurisu.ui.screens.splash.ConnectionPhase
+import com.amadeus.kurisu.ui.screens.splash.ConnectionStateMachine
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import javax.inject.Inject
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class MainViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+    val memoryOrchestrator: MemoryOrchestrator,
+    val assetRepository: AssetRepository,
+    val realCallMonitor: RealCallMonitor,
+    private val audioManager: AudioManager,
+    private val llmBackend: LlmBackend,
+    private val toolRouter: ToolRouter,
+    private val patienceCounter: PatienceCounter,
+    private val ttsEngine: TtsEngine,
+    val audioPipelineManager: AudioPipelineManager,
+    private val echoBufferCoordinator: EchoBufferCoordinator,
+    private val audioSettingsRepository: AudioSettingsRepository,
+    private val conversationDao: ConversationDao,
+    private val apiKeyManager: ApiKeyManager,
+    private val userProfileRepository: UserProfileRepository,
+    private val chatSessionDao: ChatSessionDao,
+    private val onnxVoiceLibraryManager: OnnxVoiceLibraryManager
+) : ViewModel() {
+
+    companion object {
+        private const val TAG = "MainViewModel"
+        private const val SESSION_MAIN = "main_session"
+        private const val MAX_HISTORY_TURNS = 12
+        private const val CONNECT_TRANSITION_MS = 650L
+        const val DEFAULT_TURN_WATCHDOG_MS = 45_000L
+    }
+
+    internal var turnWatchdogTimeoutMs: Long = DEFAULT_TURN_WATCHDOG_MS
+
+    // ── Pose, Mood & 5-State Visual Machine ───────────────────────────────────
+    val poseAndMoodController = KurisuPoseAndMoodController(
+        availableDrawables = KurisuDrawableCatalog.getKurisuDrawableNames()
+    )
+    val visualStateMachine = KurisuVisualStateMachine(
+        scope = viewModelScope,
+        controller = poseAndMoodController
+    )
+    val connectionStateMachine = ConnectionStateMachine()
+
+    val visualState: StateFlow<KurisuVisualState> = visualStateMachine.visualState
+    val currentPose: StateFlow<KurisuPose> = visualStateMachine.currentPose
+    val visualTarget: StateFlow<KurisuVisualTarget> = visualStateMachine.visualTarget
+    val connectionPhase: StateFlow<ConnectionPhase> = connectionStateMachine.phase
+
+    // ── UI state ──────────────────────────────────────────────────────────────
+    private val _uiState = MutableStateFlow<UiState>(UiState.Idle)
+    val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    // ── Audio amplitude (0f … 1f) for waveform / lip-sync ───────────────────
+    private val _pcmAmplitude = MutableStateFlow(0f)
+    val pcmAmplitude: StateFlow<Float> = _pcmAmplitude.asStateFlow()
+
+    // ── Current mood string (12 canonical expressions) ────────────────────────
+    val currentMood: StateFlow<String> = visualStateMachine.currentMood
+        .map { it.name }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, KurisuMood.NEUTRAL.name)
+
+    // ── Active subtitle / TTS text ────────────────────────────────────────────
+    private val _currentSubtitle = MutableStateFlow("")
+    val currentSubtitle: StateFlow<String> = _currentSubtitle.asStateFlow()
+
+    // ── Memory telemetry ──────────────────────────────────────────────────────
+    val memoryStats: StateFlow<MemoryStats> = memoryOrchestrator.memoryStats
+
+    // ── Incoming real phone-call state ────────────────────────────────────────
+    private val _isRealCallIncoming = MutableStateFlow(false)
+    val isRealCallIncoming: StateFlow<Boolean> = _isRealCallIncoming.asStateFlow()
+
+    // ── Waveform bar data (sliding window of 32 bars) ─────────────────────────
+    private val _waveformData = MutableStateFlow<List<Float>>(List(32) { 0f })
+    val waveformData: StateFlow<List<Float>> = _waveformData.asStateFlow()
+
+    // ── Patience counter / daily persistent mood (0..100) ─────────────────────
+    private val _patience = MutableStateFlow(PatienceCounter.DEFAULT_PATIENCE)
+    val patience: StateFlow<Int> = _patience.asStateFlow()
+
+    // ── Legacy external sprite fallback bitmap ───────────────────────────────
+    private val _avatarBitmap = MutableStateFlow<Bitmap?>(null)
+    val avatarBitmap: StateFlow<Bitmap?> = _avatarBitmap.asStateFlow()
+
+    // ── Audio Settings & Hardware Pipeline States ─────────────────────────────
+    val audioSettings: StateFlow<AudioSettingsState> = audioSettingsRepository.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AudioSettingsState())
+
+    val captureMode: StateFlow<CaptureMode> = audioPipelineManager.captureMode
+    val isMuted: StateFlow<Boolean> = audioPipelineManager.isMuted
+    val activeVoiceName: StateFlow<String> = ttsEngine.activeVoiceName
+    val lastSpeakerName: StateFlow<String?> = audioPipelineManager.lastSpeakerName
+
+    private val _isCallSessionActive = MutableStateFlow(false)
+    val isCallSessionActive: StateFlow<Boolean> = _isCallSessionActive.asStateFlow()
+
+    // ── BYOK API Key, User Profile, ONNX Voices & Chat History ───────────────
+    private val _apiKeyMasked = MutableStateFlow<String?>(apiKeyManager.getMaskedPreview())
+    val apiKeyMasked: StateFlow<String?> = _apiKeyMasked.asStateFlow()
+
+    private val _hasApiKeyState = MutableStateFlow(apiKeyManager.hasApiKey())
+    val hasApiKeyState: StateFlow<Boolean> = _hasApiKeyState.asStateFlow()
+
+    private val _apiConnectionStatus = MutableStateFlow<String?>(null)
+    val apiConnectionStatus: StateFlow<String?> = _apiConnectionStatus.asStateFlow()
+
+    private val _isTestingApiConnection = MutableStateFlow(false)
+    val isTestingApiConnection: StateFlow<Boolean> = _isTestingApiConnection.asStateFlow()
+
+    val userProfile: StateFlow<UserProfile> = userProfileRepository.profileFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserProfile())
+
+    val onnxVoices: StateFlow<List<OnnxVoiceEntry>> = onnxVoiceLibraryManager.voices
+    val hasSharedEspeakData: StateFlow<Boolean> = onnxVoiceLibraryManager.hasSharedEspeak
+
+    val androidVoices: StateFlow<List<AndroidTtsEngine.SystemTtsVoice>> =
+        (ttsEngine as? VoiceRouterTtsEngine)?.availableAndroidVoices
+            ?: MutableStateFlow(emptyList())
+
+    private val _voiceStatusMessage = MutableStateFlow<String?>(null)
+    val voiceStatusMessage: StateFlow<String?> = _voiceStatusMessage.asStateFlow()
+
+    private val _activeSessionId = MutableStateFlow(SESSION_MAIN)
+    val activeSessionId: StateFlow<String> = _activeSessionId.asStateFlow()
+
+    val chatSessions: StateFlow<List<ChatSessionEntity>> = chatSessionDao.observeAll()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val activeSessionMessages: StateFlow<List<ConversationMessage>> = _activeSessionId
+        .flatMapLatest { sessionId -> conversationDao.getBySession(sessionId) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val inMemoryHistory = mutableListOf<LlmPromptBuilder.ChatMessage>()
+    private val turnCounter = AtomicInteger(0)
+    private var activeInferenceJob: Job? = null
+    private var connectionJob: Job? = null
+
+    init {
+        startRealCallObservation()
+        startAvatarSync()
+        observePatience()
+        observeAudioStreams()
+        observeVisualStateReset()
+        observeVoiceDiagnostics()
+        loadInitialChatSession()
+        warmupTtsEngine()
+    }
+
+    /**
+     * Re-arms idempotent runtime-permission-guarded listeners (e.g. READ_PHONE_STATE)
+     * whenever the host Activity resumes or returns from permission dialogs.
+     */
+    fun onHostResumed() {
+        runCatching { realCallMonitor.startMonitoring() }
+            .onFailure { Log.w(TAG, "onHostResumed call monitor refresh warning: ${it.message}") }
+    }
+
+    private fun warmupTtsEngine() {
+        viewModelScope.launch {
+            runCatching { ttsEngine.initialize() }
+                .onFailure { Log.w(TAG, "TTS warmup warning: ${it.message}") }
+        }
+    }
+
+    private fun observePatience() {
+        viewModelScope.launch {
+            patienceCounter.patienceFlow.collect { level ->
+                _patience.value = level
+            }
+        }
+    }
+
+    private fun observeVisualStateReset() {
+        viewModelScope.launch {
+            visualStateMachine.visualState.collect { state ->
+                if (state == KurisuVisualState.IDLE && _uiState.value is UiState.Speaking) {
+                    _uiState.value = UiState.Idle
+                }
+            }
+        }
+    }
+
+    private fun observeAudioStreams() {
+        // Sync live PCM amplitude from TTS speaker OR active user Microphone
+        viewModelScope.launch {
+            combine(
+                ttsEngine.pcmAmplitude,
+                audioPipelineManager.micAmplitude,
+                ttsEngine.isSpeaking
+            ) { ttsAmp, micAmp, speaking ->
+                if (speaking || ttsAmp > 0.01f) ttsAmp else micAmp
+            }.collect { combinedAmp ->
+                updateAmplitude(combinedAmp)
+            }
+        }
+
+        // Sync UI & 5-state visual machine with TTS onStart / onDone
+        viewModelScope.launch {
+            ttsEngine.isSpeaking.collect { speaking ->
+                if (speaking) {
+                    visualStateMachine.onTtsStart()
+                } else if (_uiState.value is UiState.Speaking ||
+                    visualState.value == KurisuVisualState.SPEAKING
+                ) {
+                    if (_isCallSessionActive.value && !isMuted.value && !_isRealCallIncoming.value) {
+                        _uiState.value = UiState.Listening
+                        visualStateMachine.onListeningStarted()
+                        audioPipelineManager.startSingleTurnListening()
+                    } else {
+                        _uiState.value = UiState.Idle
+                        visualStateMachine.onTtsDone()
+                    }
+                }
+            }
+        }
+
+        // React to capture mode transitions
+        viewModelScope.launch {
+            audioPipelineManager.captureMode.collect { mode ->
+                if (mode == CaptureMode.ACTIVE_TURN && _uiState.value !is UiState.Processing) {
+                    _uiState.value = UiState.Listening
+                    visualStateMachine.onListeningStarted()
+                }
+            }
+        }
+
+        // Collect STT & WakeWord & Open Ears events with guaranteed exit from THINKING/LISTENING
+        viewModelScope.launch {
+            audioPipelineManager.events.collect { event ->
+                when (event) {
+                    is AudioPipelineEvent.WakeWordTriggered -> {
+                        visualStateMachine.onListeningStarted()
+                        _currentSubtitle.value = "Sì? Dimmi."
+                        _uiState.value = UiState.Listening
+                    }
+
+                    is AudioPipelineEvent.TranscriptReady -> {
+                        val safeSpeaker = EnginePrivacyPolicy.sanitizeSpeakerName(
+                            event.speakerName,
+                            audioSettings.value.aiEngineMode
+                        )
+                        submitUserMessage(
+                            userText = event.text,
+                            speakerName = safeSpeaker,
+                            fromOpenEars = event.fromOpenEars
+                        )
+                    }
+
+                    is AudioPipelineEvent.CaptureCompletedEmpty -> {
+                        if (_uiState.value is UiState.Listening ||
+                            _uiState.value is UiState.Processing ||
+                            visualState.value == KurisuVisualState.LISTENING ||
+                            visualState.value == KurisuVisualState.THINKING
+                        ) {
+                            visualStateMachine.resetToIdle()
+                            _uiState.value = UiState.Idle
+                            _currentSubtitle.value = event.reason
+                        }
+                    }
+
+                    is AudioPipelineEvent.OpenEarsAutoTimedOut -> {
+                        _uiState.value = UiState.Idle
+                        visualStateMachine.resetToIdle()
+                        _currentSubtitle.value = "Orecchie Aperte disattivate dopo silenzio prolungato."
+                    }
+
+                    is AudioPipelineEvent.MicPermissionMissing -> {
+                        visualStateMachine.resetToIdle()
+                        _uiState.value = UiState.Idle
+                        _currentSubtitle.value = "Permesso Microfono richiesto per l'ascolto vocale."
+                    }
+                }
+            }
+        }
+
+        // React to Echo Buffer quick-tile saves (only when allowed by EnginePrivacyPolicy)
+        viewModelScope.launch {
+            echoBufferCoordinator.echoEvents.collect { event ->
+                if (!EnginePrivacyPolicy.allowAmbientEchoCapture(audioSettings.value.aiEngineMode)) {
+                    return@collect
+                }
+                if (event.triggeredByTile) {
+                    if (event.hadSpeech && event.transcript.isNotBlank()) {
+                        submitUserMessage(
+                            userText = "Ho salvato gli ultimi 90 secondi dal Buffer Eco: \"${event.transcript}\". Estrai e annota promemoria, liste o fatti importanti.",
+                            speakerName = null,
+                            fromOpenEars = false
+                        )
+                    } else {
+                        _currentSubtitle.value =
+                            "Eco 90s congelato (${event.durationSeconds.toInt()}s): nessun parlato rilevato."
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Connection Screen Flow (Intro -> Ready -> Connecting -> Connected / Disconnected) ──
+
+    fun onConnectionIntroComplete() {
+        connectionStateMachine.onIntroAnimationComplete()
+    }
+
+    fun connectToKurisu() {
+        if (!connectionStateMachine.onConnectClicked()) return
+        connectionJob?.cancel()
+        connectionJob = viewModelScope.launch {
+            playLocalUiSoundIfAllowed()
+            visualStateMachine.resetToIdle()
+            _uiState.value = UiState.Idle
+            _currentSubtitle.value = ""
+            delay(CONNECT_TRANSITION_MS)
+            connectionStateMachine.onConnectionEstablished()
+        }
+    }
+
+    fun cancelConnection() {
+        connectionJob?.cancel()
+        connectionJob = null
+        turnCounter.incrementAndGet()
+        activeInferenceJob?.cancel()
+        activeInferenceJob = null
+        ttsEngine.stopImmediately()
+        visualStateMachine.resetToIdle()
+        _uiState.value = UiState.Idle
+        _currentSubtitle.value = ""
+        connectionStateMachine.onCancelClicked()
+    }
+
+    fun disconnectLiveSession() {
+        connectionJob?.cancel()
+        connectionJob = null
+        _isCallSessionActive.value = false
+        turnCounter.incrementAndGet()
+        activeInferenceJob?.cancel()
+        activeInferenceJob = null
+        ttsEngine.stopImmediately()
+        visualStateMachine.resetToIdle()
+        _pcmAmplitude.value = 0f
+        _currentSubtitle.value = ""
+        _uiState.value = UiState.Idle
+        connectionStateMachine.onLiveSessionClosed()
+    }
+
+    private fun playLocalUiSoundIfAllowed() {
+        val isSilent = audioSettings.value.silentModeEnabled ||
+            audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL
+        if (isSilent) return
+
+        val externalSound = assetRepository.getSoundFile("boot_sound")
+            ?: assetRepository.getSoundFile("ready_sound")
+        if (externalSound != null) {
+            assetRepository.playSoundFast(externalSound)
+            return
+        }
+
+        runCatching {
+            val player = MediaPlayer.create(context, R.raw.tone)
+            player?.apply {
+                setOnCompletionListener { mp -> mp.release() }
+                start()
+            }
+        }.onFailure {
+            Log.d(TAG, "Local connection chime skipped: ${it.message}")
+        }
+    }
+
+    // ── Telephony Handling (< 50ms graceful interruption) ─────────────────────
+
+    private fun startRealCallObservation() {
+        runCatching { realCallMonitor.startMonitoring() }
+            .onFailure { Log.w(TAG, "RealCallMonitor startup skipped safely: ${it.message}") }
+        viewModelScope.launch {
+            realCallMonitor.callState.collect { state ->
+                when (state) {
+                    is RealCallMonitor.CallState.Ringing -> onRealCallRinging(state.number)
+                    is RealCallMonitor.CallState.Active  -> onRealCallOffhook()
+                    is RealCallMonitor.CallState.Idle,
+                    is RealCallMonitor.CallState.Ended   -> onRealCallEnded()
+                }
+            }
+        }
+    }
+
+    private fun onRealCallRinging(number: String) {
+        turnCounter.incrementAndGet()
+        activeInferenceJob?.cancel()
+        activeInferenceJob = null
+        visualStateMachine.interruptImmediately(reopenMic = false)
+        visualStateMachine.applyDirectMoodAndState(
+            pose = KurisuPose.FRONT,
+            mood = KurisuMood.CURIOUS,
+            state = KurisuVisualState.REACTING
+        )
+        audioPipelineManager.onRealCallRinging()
+        ttsEngine.stopImmediately()
+
+        _isRealCallIncoming.value = true
+        _pcmAmplitude.value = 0f
+        _uiState.value = UiState.Idle
+
+        val isSilent = audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
+            audioSettings.value.silentModeEnabled
+        val farewellText = assetRepository.getRandomFarewellText()
+        _currentSubtitle.value = farewellText
+
+        if (!isSilent) {
+            ttsEngine.playFarewellClipFast()
+        }
+    }
+
+    private fun onRealCallOffhook() {
+        turnCounter.incrementAndGet()
+        activeInferenceJob?.cancel()
+        activeInferenceJob = null
+        visualStateMachine.interruptImmediately(reopenMic = false)
+        audioPipelineManager.onRealCallOffhook()
+        ttsEngine.stopImmediately()
+        _pcmAmplitude.value = 0f
+        _uiState.value = UiState.Idle
+        _isRealCallIncoming.value = false
+    }
+
+    private fun onRealCallEnded() {
+        _isRealCallIncoming.value = false
+        visualStateMachine.resetToIdle()
+        audioPipelineManager.onRealCallEnded()
+    }
+
+    // ── Legacy External Sprite Fallback Sync ──────────────────────────────────
+
+    private fun startAvatarSync() {
+        viewModelScope.launch {
+            combine(currentMood, _pcmAmplitude) { mood, amp ->
+                val mouthState = when {
+                    amp < 0.15f -> 1
+                    amp < 0.45f -> 2
+                    else        -> 3
+                }
+                assetRepository.getMoodSprite(mood, mouthState)
+            }.collect { bitmap ->
+                _avatarBitmap.value = bitmap
+            }
+        }
+    }
+
+    // ── Full End-to-End Inference + Tool Router + Parallel TTS ────────────────
+
+    fun submitUserMessage(
+        userText: String,
+        speakerName: String? = null,
+        fromOpenEars: Boolean = false
+    ) {
+        val cleanedInput = userText.trim()
+        if (cleanedInput.isEmpty()) {
+            visualStateMachine.resetToIdle()
+            _uiState.value = UiState.Idle
+            return
+        }
+
+        val turnId = turnCounter.incrementAndGet()
+        activeInferenceJob?.cancel()
+        activeInferenceJob = viewModelScope.launch {
+            _uiState.value = UiState.Processing
+            _currentSubtitle.value = "Connessione..."
+
+            val reactionDelayMs = audioSettings.value.reactionDelayMs
+            val activeMode = audioSettings.value.aiEngineMode
+            val reactionGate = visualStateMachine.onInferenceStarted(reactionDelayMs)
+            val currentTtsEpoch = ttsEngine.beginNewSession()
+            ttsEngine.armPlaybackGate(currentTtsEpoch, reactionGate)
+
+            var turnCompleted = false
+            var hasStreamedText = false
+
+            try {
+                withTimeout(turnWatchdogTimeoutMs) {
+                    val sessionId = _activeSessionId.value
+                    val settingsNow = audioSettings.value
+
+                    // 1. Update daily PatienceCounter & persistence
+                    patienceCounter.processUserMessage(cleanedInput)
+                    _patience.value = patienceCounter.getPatience()
+
+                    persistUserTurn(sessionId, cleanedInput)
+
+                    // 2. Zero-token local Macro Fast-Path (time, date, calculator, flashlight)
+                    val fastPathMatch = if (settingsNow.macroFastPathEnabled) {
+                        LocalMacroFastPath.tryMatch(
+                            userInput = cleanedInput,
+                            zeroActionSandbox = settingsNow.zeroActionSandboxEnabled
+                        )
+                    } else {
+                        null
+                    }
+
+                    if (fastPathMatch != null) {
+                        inMemoryHistory.add(LlmPromptBuilder.ChatMessage(isUser = true, text = cleanedInput))
+                        visualStateMachine.onPoseAndMoodParsed(fastPathMatch.pose, fastPathMatch.mood)
+
+                        if (fastPathMatch.toolCall != null && !settingsNow.zeroActionSandboxEnabled) {
+                            handleToolCallExecution(fastPathMatch.toolCall)
+                        }
+
+                        _currentSubtitle.value = fastPathMatch.spokenText
+                        if (settingsNow.silentModeEnabled) {
+                            _uiState.value = UiState.Idle
+                            visualStateMachine.onTurnFinishedWithoutSpeech()
+                        } else {
+                            _uiState.value = UiState.Speaking(fastPathMatch.spokenText)
+                            ttsEngine.enqueueSentence(fastPathMatch.spokenText, currentTtsEpoch)
+                        }
+
+                        inMemoryHistory.add(LlmPromptBuilder.ChatMessage(isUser = false, text = fastPathMatch.spokenText))
+                        persistAssistantTurn(
+                            sessionId = sessionId,
+                            spokenText = fastPathMatch.spokenText,
+                            mood = fastPathMatch.mood,
+                            toolName = fastPathMatch.toolCall?.name.orEmpty()
+                        )
+                        memoryOrchestrator.restartInactivityTimer()
+                        turnCompleted = true
+                        return@withTimeout
+                    }
+
+                    // 3. Build privacy-compliant Makise Kurisu dynamic prompt with user profile & sandbox
+                    val moodContext = patienceCounter.getMoodStatePromptDescription()
+                    val safeSpeaker = EnginePrivacyPolicy.sanitizeSpeakerName(speakerName, activeMode)
+                    val dossierNote = if (EnginePrivacyPolicy.allowContactsAndDossierToLlm(activeMode)) {
+                        safeSpeaker?.let { "Interlocutore riconosciuto vocalmente: $it" }
+                    } else {
+                        null
+                    }
+                    val callOverride = if (_isCallSessionActive.value) {
+                        "Chiamata vocale dal vivo attiva con Kurisu: mantieni risposte brevi, espressive e naturali da conversazione telefonica."
+                    } else null
+                    val currentProfile = userProfile.value
+
+                    val dynamicContext = EnginePrivacyPolicy.sanitizeDynamicContext(
+                        LlmPromptBuilder.DynamicContext(
+                            currentMoodState = moodContext,
+                            activeDossierContext = dossierNote,
+                            callModeOverride = callOverride,
+                            userName = currentProfile.userName.takeIf { it.isNotBlank() },
+                            userBio = currentProfile.userBio.takeIf { it.isNotBlank() },
+                            zeroActionSandbox = settingsNow.zeroActionSandboxEnabled
+                        ),
+                        activeMode
+                    )
+                    val systemPrompt = LlmPromptBuilder.buildSystemPrompt(dynamicContext, activeMode)
+                    val historySnapshot = inMemoryHistory.takeLast(MAX_HISTORY_TURNS)
+                    val formattedPrompt = LlmPromptBuilder.formatPrompt(
+                        history = historySnapshot,
+                        latestUserMessage = cleanedInput,
+                        context = dynamicContext,
+                        mode = activeMode
+                    )
+                    val turnInput = LlmTurnInput(
+                        systemPrompt = systemPrompt,
+                        history = historySnapshot,
+                        userMessage = cleanedInput,
+                        formattedPrompt = formattedPrompt
+                    )
+
+                    inMemoryHistory.add(LlmPromptBuilder.ChatMessage(isUser = true, text = cleanedInput))
+
+                    // 4. Prepare streaming sentence splitter & background TTS synthesis
+                    var executedTool: ToolCall? = null
+                    val spokenAccumulator = StringBuilder()
+
+                    val streamBuffer = SentenceStreamBuffer(
+                        onPoseAndMood = { pose, mood ->
+                            visualStateMachine.onPoseAndMoodParsed(pose, mood)
+                        },
+                        onToolCall = { tool ->
+                            executedTool = tool
+                            viewModelScope.launch {
+                                handleToolCallExecution(tool)
+                            }
+                        },
+                        onStreamingText = { partialText ->
+                            if (partialText.isNotBlank()) {
+                                hasStreamedText = true
+                                _currentSubtitle.value = partialText
+                            }
+                        },
+                        onSentence = { sentence ->
+                            if (spokenAccumulator.isNotEmpty()) spokenAccumulator.append(' ')
+                            spokenAccumulator.append(sentence)
+                            val textNow = spokenAccumulator.toString()
+                            hasStreamedText = true
+                            _currentSubtitle.value = textNow
+                            _uiState.value = UiState.Speaking(textNow)
+                            viewModelScope.launch {
+                                ttsEngine.enqueueSentence(sentence, currentTtsEpoch)
+                            }
+                        }
+                    )
+
+                    // Progressive THINKING feedback before first token arrives
+                    if (!hasStreamedText) {
+                        _currentSubtitle.value = "Elaborazione..."
+                    }
+
+                    // 5. Collect token-by-token LLM output
+                    llmBackend.generateStreaming(turnInput).collect { token ->
+                        streamBuffer.appendToken(token)
+                    }
+
+                    // 6. Finalize remaining text & sync state
+                    val parsed = streamBuffer.finish()
+                    visualStateMachine.onPoseAndMoodParsed(parsed.pose, parsed.mood)
+
+                    var toolMessage: String? = null
+                    if (parsed.toolCall != null && executedTool == null) {
+                        executedTool = parsed.toolCall
+                        toolMessage = handleToolCallExecution(parsed.toolCall).message
+                    }
+
+                    if (parsed.spokenText.isNotBlank()) {
+                        _currentSubtitle.value = parsed.spokenText
+                        if (audioSettings.value.silentModeEnabled) {
+                            _uiState.value = UiState.Idle
+                            visualStateMachine.onTurnFinishedWithoutSpeech()
+                        } else {
+                            _uiState.value = UiState.Speaking(parsed.spokenText)
+                        }
+                    } else if (!toolMessage.isNullOrBlank()) {
+                        _currentSubtitle.value = toolMessage
+                        _uiState.value = UiState.Idle
+                        visualStateMachine.onTurnFinishedWithoutSpeech()
+                    } else {
+                        _currentSubtitle.value = "Nessuna risposta ricevuta dal backend."
+                        _uiState.value = UiState.Idle
+                        visualStateMachine.resetToIdle()
+                    }
+
+                    // 7. Save assistant reply (unless user invoked forget_last_turn)
+                    if (executedTool is ToolCall.ForgetLastTurn) {
+                        if (inMemoryHistory.isNotEmpty()) {
+                            inMemoryHistory.removeAt(inMemoryHistory.lastIndex)
+                        }
+                    } else if (parsed.spokenText.isNotBlank()) {
+                        inMemoryHistory.add(LlmPromptBuilder.ChatMessage(isUser = false, text = parsed.spokenText))
+                        persistAssistantTurn(
+                            sessionId = sessionId,
+                            spokenText = parsed.spokenText,
+                            mood = parsed.mood,
+                            toolName = executedTool?.name.orEmpty()
+                        )
+                    }
+
+                    memoryOrchestrator.restartInactivityTimer()
+                    turnCompleted = true
+                }
+            } catch (te: TimeoutCancellationException) {
+                Log.e(TAG, "Watchdog timeout after ${turnWatchdogTimeoutMs}ms", te)
+                ttsEngine.stopImmediately()
+                if (turnCounter.get() == turnId) {
+                    visualStateMachine.resetToIdle()
+                    _uiState.value = UiState.Idle
+                    _currentSubtitle.value =
+                        "Timeout backend (${turnWatchdogTimeoutMs / 1000}s): nessuna risposta ricevuta."
+                }
+            } catch (ce: CancellationException) {
+                Log.i(TAG, "Inference cancelled cleanly")
+                ttsEngine.stopImmediately()
+                if (turnCounter.get() == turnId) {
+                    visualStateMachine.resetToIdle()
+                    if (_uiState.value is UiState.Processing) {
+                        _uiState.value = UiState.Idle
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error during conversation pipeline: ${e.message}", e)
+                ttsEngine.stopImmediately()
+                if (turnCounter.get() == turnId) {
+                    visualStateMachine.resetToIdle()
+                    _uiState.value = UiState.Idle
+                    _currentSubtitle.value =
+                        "Errore elaborazione: ${e.message ?: e.javaClass.simpleName}"
+                }
+            } finally {
+                if (turnCounter.get() == turnId && !turnCompleted) {
+                    if (visualStateMachine.visualState.value == KurisuVisualState.THINKING ||
+                        _uiState.value is UiState.Processing
+                    ) {
+                        visualStateMachine.resetToIdle()
+                        _uiState.value = UiState.Idle
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun handleToolCallExecution(tool: ToolCall): ToolRouter.ExecutionResult {
+        if (audioSettings.value.zeroActionSandboxEnabled) {
+            Log.i(TAG, "Zero-Action Sandbox active: blocked tool '${tool.name}'")
+            return ToolRouter.ExecutionResult(
+                toolName = tool.name,
+                success = false,
+                message = "Modalità Solo Chat (Zero-Action Sandbox): comando '${tool.name}' disabilitato."
+            )
+        }
+        val mode = audioSettings.value.aiEngineMode
+        val result = toolRouter.execute(tool, mode)
+        Log.i(TAG, "Tool executed [${result.toolName}]: success=${result.success}, msg=${result.message}")
+        if (result.success && tool is ToolCall.ToggleOpenEars) {
+            syncStandbyForegroundService(wakeWord = audioSettings.value.wakeWordEnabled, openEars = tool.state)
+        }
+        return result
+    }
+
+    // ── User Actions & Quick Controls ─────────────────────────────────────────
+
+    fun onMicButtonClick() {
+        viewModelScope.launch {
+            try {
+                when (_uiState.value) {
+                    is UiState.Listening -> {
+                        _uiState.value = UiState.Processing
+                        _currentSubtitle.value = "Elaborazione..."
+                        _pcmAmplitude.value = 0f
+                        visualStateMachine.onThinkingImmediate()
+                        audioPipelineManager.stopSingleTurnAndTranscribe()
+                    }
+                    is UiState.Idle, is UiState.Error -> {
+                        if (!audioPipelineManager.hasRecordPermission()) {
+                            visualStateMachine.resetToIdle()
+                            _uiState.value = UiState.Idle
+                            _currentSubtitle.value = "Permesso Microfono richiesto per l'ascolto vocale."
+                            return@launch
+                        }
+                        _uiState.value = UiState.Listening
+                        visualStateMachine.onListeningStarted()
+                        audioPipelineManager.startSingleTurnListening()
+                    }
+                    is UiState.Speaking, is UiState.Processing -> {
+                        onTapToInterrupt()
+                    }
+                }
+            } catch (se: SecurityException) {
+                Log.w(TAG, "SecurityException on mic interaction: ${se.message}")
+                visualStateMachine.resetToIdle()
+                _uiState.value = UiState.Idle
+                _currentSubtitle.value = "Permesso Microfono negato dal sistema."
+            } catch (e: Exception) {
+                Log.e(TAG, "Microphone pipeline error: ${e.message}", e)
+                visualStateMachine.resetToIdle()
+                _uiState.value = UiState.Idle
+                _currentSubtitle.value = "Errore microfono: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
+
+    /**
+     * Single tap on avatar / call screen immediately stops LLM generation + reaction timer + TTS
+     * with 0ms delay and puts Kurisu right back into listening mode (when mic permission allows).
+     */
+    fun onTapToInterrupt() {
+        turnCounter.incrementAndGet()
+        activeInferenceJob?.cancel()
+        activeInferenceJob = null
+        ttsEngine.stopImmediately()
+        _pcmAmplitude.value = 0f
+        _currentSubtitle.value = ""
+
+        val canListen = audioPipelineManager.hasRecordPermission() &&
+            !_isRealCallIncoming.value &&
+            !isMuted.value
+
+        visualStateMachine.interruptImmediately(reopenMic = canListen)
+        _uiState.value = if (canListen) UiState.Listening else UiState.Idle
+
+        viewModelScope.launch {
+            runCatching { audioPipelineManager.tapToInterrupt(reopenMic = canListen) }
+                .onFailure {
+                    visualStateMachine.resetToIdle()
+                    _uiState.value = UiState.Idle
+                    _currentSubtitle.value = "Errore ripristino ascolto: ${it.message}"
+                }
+        }
+    }
+
+    fun onStopTts() {
+        turnCounter.incrementAndGet()
+        activeInferenceJob?.cancel()
+        activeInferenceJob = null
+        ttsEngine.stopImmediately()
+        visualStateMachine.interruptImmediately(reopenMic = false)
+        _uiState.value = UiState.Idle
+        _pcmAmplitude.value = 0f
+    }
+
+    fun setReactionDelayMs(delayMs: Long) {
+        viewModelScope.launch {
+            audioSettingsRepository.setReactionDelayMs(delayMs)
+        }
+    }
+
+    fun toggleWakeWord() {
+        viewModelScope.launch {
+            if (audioSettings.value.aiEngineMode == AiEngineMode.CLOUD_API) {
+                _currentSubtitle.value = "Wake Word locale disabilitato in modalità Cloud API."
+                return@launch
+            }
+            val next = !audioSettings.value.wakeWordEnabled
+            audioPipelineManager.setWakeWordEnabled(next)
+            syncStandbyForegroundService(wakeWord = next, openEars = audioSettings.value.openEarsEnabled)
+        }
+    }
+
+    fun toggleOpenEars() {
+        viewModelScope.launch {
+            if (audioSettings.value.aiEngineMode == AiEngineMode.CLOUD_API) {
+                _currentSubtitle.value = "Orecchie Aperte ambientali disabilitate in modalità Cloud API."
+                return@launch
+            }
+            val next = !audioSettings.value.openEarsEnabled
+            audioPipelineManager.setOpenEarsEnabled(next)
+            syncStandbyForegroundService(wakeWord = audioSettings.value.wakeWordEnabled, openEars = next)
+            _currentSubtitle.value = if (next) {
+                "Orecchie Aperte attive."
+            } else {
+                "Orecchie Aperte disattivate."
+            }
+        }
+    }
+
+    fun toggleSilentMode() {
+        viewModelScope.launch {
+            val next = !audioSettings.value.silentModeEnabled
+            audioPipelineManager.setSilentModeEnabled(next)
+        }
+    }
+
+    fun triggerSaveEchoBuffer() {
+        viewModelScope.launch {
+            if (!EnginePrivacyPolicy.allowAmbientEchoCapture(audioSettings.value.aiEngineMode)) {
+                _uiState.value = UiState.Idle
+                visualStateMachine.resetToIdle()
+                _currentSubtitle.value = "Buffer Eco 90s disabilitato in modalità Cloud API per privacy."
+                return@launch
+            }
+            _uiState.value = UiState.Processing
+            val event = echoBufferCoordinator.freezeAndTranscribe(
+                instruction = "salva gli ultimi 90 secondi",
+                triggeredByTile = false
+            )
+            if (event.hadSpeech && event.transcript.isNotBlank()) {
+                submitUserMessage(
+                    userText = "Ho salvato gli ultimi 90 secondi di conversazione: \"${event.transcript}\". Riassumi o salva eventuali promemoria/liste.",
+                    speakerName = null,
+                    fromOpenEars = false
+                )
+            } else {
+                _uiState.value = UiState.Idle
+                visualStateMachine.resetToIdle()
+                _currentSubtitle.value =
+                    "Buffer Eco (${event.durationSeconds.toInt()}s): nessun parlato utile rilevato."
+            }
+        }
+    }
+
+    fun announceCloudAndPrivacyStatus() {
+        _currentSubtitle.value = "Modalità Cloud API attiva · Privacy Online attiva (Android STT/TTS it-IT)."
+    }
+
+    fun cycleVoiceProfile() {
+        viewModelScope.launch {
+            ttsEngine.initialize()
+            _currentSubtitle.value = "Motore vocale attivo: ${activeVoiceName.value}"
+        }
+    }
+
+    // ── Onboarding, BYOK Gemini API, Profile, Voices & Chat Sessions ─────────
+
+    private fun observeVoiceDiagnostics() {
+        val router = ttsEngine as? VoiceRouterTtsEngine ?: return
+        viewModelScope.launch {
+            router.diagnosticMessage.collect { diag ->
+                if (!diag.isNullOrBlank()) {
+                    _voiceStatusMessage.value = diag
+                }
+            }
+        }
+    }
+
+    private fun loadInitialChatSession() {
+        viewModelScope.launch {
+            runCatching {
+                val existingSessions = chatSessionDao.getAllOnce()
+                val targetId = existingSessions.firstOrNull()?.id ?: SESSION_MAIN
+                _activeSessionId.value = targetId
+                val rows = conversationDao.getBySessionOnce(targetId)
+                inMemoryHistory.clear()
+                rows.takeLast(MAX_HISTORY_TURNS * 2).forEach { msg ->
+                    inMemoryHistory.add(
+                        LlmPromptBuilder.ChatMessage(
+                            isUser = msg.role.equals("USER", ignoreCase = true),
+                            text = msg.content
+                        )
+                    )
+                }
+                if (existingSessions.isEmpty() && rows.isNotEmpty()) {
+                    val firstUser = rows.firstOrNull { it.role.equals("USER", ignoreCase = true) }?.content
+                    chatSessionDao.upsert(
+                        ChatSessionEntity(
+                            id = targetId,
+                            title = deriveSessionTitle(firstUser ?: "Sessione Principale"),
+                            preview = rows.last().content.take(90),
+                            createdAt = rows.first().timestamp,
+                            updatedAt = rows.last().timestamp
+                        )
+                    )
+                }
+            }.onFailure {
+                Log.w(TAG, "Initial session load warning: ${it.message}")
+            }
+        }
+    }
+
+    private suspend fun persistUserTurn(sessionId: String, cleanedInput: String) {
+        val now = System.currentTimeMillis()
+        runCatching {
+            val existing = chatSessionDao.getById(sessionId)
+            if (existing == null) {
+                chatSessionDao.upsert(
+                    ChatSessionEntity(
+                        id = sessionId,
+                        title = deriveSessionTitle(cleanedInput),
+                        preview = cleanedInput.take(90),
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+            } else {
+                val title = if (existing.title == "Nuova conversazione") {
+                    deriveSessionTitle(cleanedInput)
+                } else {
+                    existing.title
+                }
+                chatSessionDao.updateSummary(
+                    sessionId = sessionId,
+                    title = title,
+                    preview = cleanedInput.take(90),
+                    updatedAt = now
+                )
+            }
+            conversationDao.insert(
+                ConversationMessage(
+                    sessionId = sessionId,
+                    role = "USER",
+                    content = cleanedInput,
+                    timestamp = now
+                )
+            )
+        }
+    }
+
+    private suspend fun persistAssistantTurn(
+        sessionId: String,
+        spokenText: String,
+        mood: KurisuMood,
+        toolName: String
+    ) {
+        val now = System.currentTimeMillis()
+        runCatching {
+            conversationDao.insert(
+                ConversationMessage(
+                    sessionId = sessionId,
+                    role = "ASSISTANT",
+                    content = spokenText,
+                    moodTag = mood.name,
+                    toolJson = toolName,
+                    timestamp = now
+                )
+            )
+            val existing = chatSessionDao.getById(sessionId)
+            if (existing != null) {
+                chatSessionDao.updateSummary(
+                    sessionId = sessionId,
+                    title = existing.title,
+                    preview = spokenText.take(90),
+                    updatedAt = now
+                )
+            }
+        }
+    }
+
+    private fun deriveSessionTitle(firstText: String): String {
+        val clean = firstText.trim().replace(Regex("""\s+"""), " ")
+        return if (clean.length <= 42) clean.ifBlank { "Nuova conversazione" } else "${clean.take(40)}…"
+    }
+
+    fun startNewConversation() {
+        turnCounter.incrementAndGet()
+        activeInferenceJob?.cancel()
+        activeInferenceJob = null
+        ttsEngine.stopImmediately()
+
+        val newId = "session_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        _activeSessionId.value = newId
+        inMemoryHistory.clear()
+        visualStateMachine.resetToIdle()
+        _uiState.value = UiState.Idle
+        _pcmAmplitude.value = 0f
+        _currentSubtitle.value = ""
+    }
+
+    fun selectChatSession(sessionId: String) {
+        if (sessionId == _activeSessionId.value) return
+        turnCounter.incrementAndGet()
+        activeInferenceJob?.cancel()
+        activeInferenceJob = null
+        ttsEngine.stopImmediately()
+
+        _activeSessionId.value = sessionId
+        visualStateMachine.resetToIdle()
+        _uiState.value = UiState.Idle
+        _pcmAmplitude.value = 0f
+
+        viewModelScope.launch {
+            val rows = runCatching { conversationDao.getBySessionOnce(sessionId) }.getOrDefault(emptyList())
+            inMemoryHistory.clear()
+            rows.takeLast(MAX_HISTORY_TURNS * 2).forEach { msg ->
+                inMemoryHistory.add(
+                    LlmPromptBuilder.ChatMessage(
+                        isUser = msg.role.equals("USER", ignoreCase = true),
+                        text = msg.content
+                    )
+                )
+            }
+            val lastAssistant = rows.lastOrNull { !it.role.equals("USER", ignoreCase = true) }
+            _currentSubtitle.value = lastAssistant?.content.orEmpty()
+        }
+    }
+
+    fun deleteChatSession(sessionId: String) {
+        viewModelScope.launch {
+            runCatching {
+                chatSessionDao.deleteById(sessionId)
+                conversationDao.deleteSession(sessionId)
+            }
+            if (_activeSessionId.value == sessionId) {
+                val remaining = runCatching { chatSessionDao.getAllOnce() }.getOrDefault(emptyList())
+                val next = remaining.firstOrNull()
+                if (next != null) {
+                    selectChatSession(next.id)
+                } else {
+                    startNewConversation()
+                }
+            }
+        }
+    }
+
+    fun hasApiKey(): Boolean = apiKeyManager.hasApiKey()
+
+    fun shouldShowOnboarding(): Boolean =
+        !apiKeyManager.hasApiKey() && !audioSettings.value.onboardingCompleted
+
+    fun saveApiKey(rawKey: String): Boolean {
+        val trimmed = rawKey.trim()
+        if (trimmed.isEmpty()) {
+            _apiConnectionStatus.value = "Chiave non valida: verifica che non sia vuota."
+            return false
+        }
+        apiKeyManager.saveApiKey(trimmed)
+        val stored = apiKeyManager.hasApiKey()
+        _apiKeyMasked.value = apiKeyManager.getMaskedPreview()
+        _hasApiKeyState.value = stored
+        _apiConnectionStatus.value = if (stored) {
+            "Chiave salvata in Keystore2 (${_apiKeyMasked.value.orEmpty()})."
+        } else {
+            "Errore salvataggio chiave API."
+        }
+        return stored
+    }
+
+    fun clearApiKey() {
+        apiKeyManager.clearApiKey()
+        _apiKeyMasked.value = null
+        _hasApiKeyState.value = false
+        _apiConnectionStatus.value = "Chiave API rimossa."
+    }
+
+    fun updateGeminiModels(primary: String, fallback: String, customModel: String) {
+        viewModelScope.launch {
+            audioSettingsRepository.setGeminiModels(primary, fallback, customModel)
+        }
+    }
+
+    fun testGeminiConnection(draftKey: String? = null, draftModel: String? = null) {
+        val geminiBackend = llmBackend as? GeminiApiLlmBackend ?: run {
+            _apiConnectionStatus.value = "Backend Gemini non attivo in questo contesto."
+            return
+        }
+        viewModelScope.launch {
+            _isTestingApiConnection.value = true
+            _apiConnectionStatus.value = "Verifica connessione Gemini in corso..."
+            val result = geminiBackend.testConnection(
+                overrideApiKey = draftKey,
+                overrideModel = draftModel
+            )
+            _apiConnectionStatus.value = result.fold(
+                onSuccess = { msg -> msg },
+                onFailure = { err -> err.message ?: "Errore connessione Gemini." }
+            )
+            _isTestingApiConnection.value = false
+        }
+    }
+
+    fun saveUserProfile(userName: String, userBio: String) {
+        viewModelScope.launch {
+            userProfileRepository.saveProfile(userName, userBio)
+        }
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            audioSettingsRepository.setOnboardingCompleted(true)
+        }
+    }
+
+    fun setZeroActionSandbox(enabled: Boolean) {
+        viewModelScope.launch {
+            audioSettingsRepository.setZeroActionSandboxEnabled(enabled)
+        }
+    }
+
+    fun setMacroFastPath(enabled: Boolean) {
+        viewModelScope.launch {
+            audioSettingsRepository.setMacroFastPathEnabled(enabled)
+        }
+    }
+
+    fun refreshVoicesList() {
+        viewModelScope.launch {
+            onnxVoiceLibraryManager.refresh()
+            (ttsEngine as? VoiceRouterTtsEngine)?.refreshAndroidVoices()
+        }
+    }
+
+    fun selectVoiceEngine(choice: VoiceEngineChoice, onnxVoiceId: String? = null) {
+        viewModelScope.launch {
+            (ttsEngine as? VoiceRouterTtsEngine)?.clearDiagnostic()
+            audioSettingsRepository.setVoiceEngineChoice(choice, onnxVoiceId)
+            _voiceStatusMessage.value = if (choice == VoiceEngineChoice.ONNX_LOCAL) {
+                "Motore vocale impostato su ONNX locale."
+            } else {
+                "Motore vocale impostato su Android TTS."
+            }
+        }
+    }
+
+    fun selectAndroidVoice(voiceName: String) {
+        viewModelScope.launch {
+            audioSettingsRepository.setAndroidTtsVoiceName(voiceName)
+            audioSettingsRepository.setVoiceEngineChoice(VoiceEngineChoice.ANDROID_TTS)
+            (ttsEngine as? VoiceRouterTtsEngine)?.refreshAndroidVoices()
+            _voiceStatusMessage.value = "Voce Android selezionata: $voiceName"
+        }
+    }
+
+    fun setTtsPitchAndRate(pitch: Float, speechRate: Float) {
+        viewModelScope.launch {
+            audioSettingsRepository.setTtsPitchAndRate(pitch, speechRate)
+        }
+    }
+
+    fun testVoicePlayback() {
+        viewModelScope.launch {
+            val router = ttsEngine as? VoiceRouterTtsEngine
+            if (router != null) {
+                router.clearDiagnostic()
+                router.testActiveVoice()
+                _voiceStatusMessage.value = router.diagnosticMessage.value
+                    ?: "Riproduzione test vocale avviata (${activeVoiceName.value})."
+            } else {
+                ttsEngine.initialize()
+                _voiceStatusMessage.value = "Motore vocale attivo: ${activeVoiceName.value}"
+            }
+        }
+    }
+
+    fun clearVoiceStatusMessage() {
+        _voiceStatusMessage.value = null
+        (ttsEngine as? VoiceRouterTtsEngine)?.clearDiagnostic()
+    }
+
+    fun importOnnxZipUri(uri: Uri) {
+        viewModelScope.launch {
+            _voiceStatusMessage.value = "Importazione pacchetto .zip ONNX..."
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = onnxVoiceLibraryManager.resolveDisplayName(context, uri, "voce.zip")
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Impossibile aprire il file .zip selezionato.")
+                    stream.use { onnxVoiceLibraryManager.importZipBundle(it, name).getOrThrow() }
+                }
+            }
+            _voiceStatusMessage.value = result.fold(
+                onSuccess = { entry ->
+                    if (entry.isReady) {
+                        audioSettingsRepository.setVoiceEngineChoice(VoiceEngineChoice.ONNX_LOCAL, entry.id)
+                    }
+                    "Voce '${entry.name}' importata (${entry.statusLabel()})."
+                },
+                onFailure = { err -> "Errore importazione .zip: ${err.message}" }
+            )
+        }
+    }
+
+    fun importOnnxFileUri(uri: Uri, targetVoiceId: String? = null) {
+        viewModelScope.launch {
+            _voiceStatusMessage.value = "Importazione modello .onnx..."
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = onnxVoiceLibraryManager.resolveDisplayName(context, uri, "model.onnx")
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Impossibile aprire il file .onnx selezionato.")
+                    stream.use { onnxVoiceLibraryManager.importOnnxModel(it, name, targetVoiceId).getOrThrow() }
+                }
+            }
+            _voiceStatusMessage.value = result.fold(
+                onSuccess = { entry ->
+                    if (entry.isReady) {
+                        audioSettingsRepository.setVoiceEngineChoice(VoiceEngineChoice.ONNX_LOCAL, entry.id)
+                    }
+                    "Modello '${entry.name}' importato (${entry.statusLabel()})."
+                },
+                onFailure = { err -> "Errore importazione .onnx: ${err.message}" }
+            )
+        }
+    }
+
+    fun importTokensOrJsonUri(uri: Uri, targetVoiceId: String) {
+        viewModelScope.launch {
+            _voiceStatusMessage.value = "Importazione tokens.txt / .onnx.json..."
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = onnxVoiceLibraryManager.resolveDisplayName(context, uri, "tokens.txt")
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Impossibile aprire il file tokens/.json selezionato.")
+                    stream.use { onnxVoiceLibraryManager.importTokensOrPiperJson(it, name, targetVoiceId).getOrThrow() }
+                }
+            }
+            _voiceStatusMessage.value = result.fold(
+                onSuccess = { entry ->
+                    if (entry.isReady) {
+                        audioSettingsRepository.setVoiceEngineChoice(VoiceEngineChoice.ONNX_LOCAL, entry.id)
+                    }
+                    "Dizionario fonemi aggiornato per '${entry.name}' (${entry.statusLabel()})."
+                },
+                onFailure = { err -> "Errore tokens/json: ${err.message}" }
+            )
+        }
+    }
+
+    fun importSharedEspeakZipUri(uri: Uri) {
+        viewModelScope.launch {
+            _voiceStatusMessage.value = "Importazione espeak-ng-data.zip..."
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Impossibile aprire l'archivio espeak-ng-data.zip.")
+                    stream.use { onnxVoiceLibraryManager.importSharedEspeakDataZip(it).getOrThrow() }
+                }
+            }
+            _voiceStatusMessage.value = result.fold(
+                onSuccess = { "Dati condivisi espeak-ng-data importati correttamente." },
+                onFailure = { err -> "Errore importazione espeak-ng-data: ${err.message}" }
+            )
+        }
+    }
+
+    fun renameOnnxVoice(voiceId: String, newName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            onnxVoiceLibraryManager.renameVoice(voiceId, newName)
+        }
+    }
+
+    fun deleteOnnxVoice(voiceId: String) {
+        viewModelScope.launch {
+            val wasActive = audioSettings.value.activeOnnxVoiceId == voiceId
+            withContext(Dispatchers.IO) {
+                onnxVoiceLibraryManager.deleteVoice(voiceId)
+            }
+            if (wasActive) {
+                val nextReady = onnxVoices.value.firstOrNull { it.isReady }
+                if (nextReady != null) {
+                    audioSettingsRepository.setVoiceEngineChoice(VoiceEngineChoice.ONNX_LOCAL, nextReady.id)
+                } else {
+                    audioSettingsRepository.setVoiceEngineChoice(VoiceEngineChoice.ANDROID_TTS, "")
+                }
+            }
+            _voiceStatusMessage.value = "Voce ONNX eliminata."
+        }
+    }
+
+    // ── Live Call Screen Session Management ───────────────────────────────────
+
+    fun startCallSession() {
+        _isCallSessionActive.value = true
+        viewModelScope.launch {
+            if (audioPipelineManager.hasRecordPermission() && !isMuted.value && !_isRealCallIncoming.value) {
+                _uiState.value = UiState.Listening
+                visualStateMachine.onListeningStarted()
+                audioPipelineManager.startSingleTurnListening()
+            }
+        }
+    }
+
+    fun endCallSession() {
+        _isCallSessionActive.value = false
+        onStopTts()
+    }
+
+    fun toggleCallMute() {
+        val next = !isMuted.value
+        audioPipelineManager.setMuted(next)
+    }
+
+    private fun syncStandbyForegroundService(wakeWord: Boolean, openEars: Boolean) {
+        if (audioSettings.value.aiEngineMode == AiEngineMode.CLOUD_API) return
+        if (!audioPipelineManager.hasRecordPermission()) return
+        val intent = Intent(context, WakeWordService::class.java).apply {
+            action = if (wakeWord || openEars) {
+                AmadeusServiceActions.ACTION_SYNC_STANDBY
+            } else {
+                AmadeusServiceActions.ACTION_STOP_SERVICE
+            }
+        }
+        runCatching {
+            if ((wakeWord || openEars) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+    }
+
+    fun updateAmplitude(amplitude: Float) {
+        val clamped = amplitude.coerceIn(0f, 1f)
+        _pcmAmplitude.value = clamped
+
+        val current = _waveformData.value.toMutableList()
+        if (current.isNotEmpty()) {
+            current.removeAt(0)
+            current.add(clamped)
+            _waveformData.value = current
+        }
+    }
+
+    fun adjustPatience(delta: Int) {
+        _patience.value = (_patience.value + delta).coerceIn(0, 100)
+    }
+
+    // ── Pipeline Callbacks (preserved for tests & external triggers) ──────────
+    fun setUiState(state: UiState) { _uiState.value = state }
+    fun setMood(mood: String) {
+        val parsedMood = KurisuMood.fromTag(mood)
+        val pose = KurisuMood.defaultPoseForLegacyTag(mood) ?: currentPose.value
+        visualStateMachine.applyDirectMoodAndState(pose, parsedMood, visualState.value)
+    }
+    fun setSubtitle(text: String)   { _currentSubtitle.value = text }
+
+    override fun onCleared() {
+        super.onCleared()
+        turnCounter.incrementAndGet()
+        activeInferenceJob?.cancel()
+        connectionJob?.cancel()
+        realCallMonitor.stopMonitoring()
+        ttsEngine.stopImmediately()
+    }
+}
