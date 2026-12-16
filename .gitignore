@@ -1,0 +1,37 @@
+# Gradle & Android Studio
+local.properties
+.gradle/
+.kotlin/
+build/
+app/build/
+.idea/
+*.iml
+.cxx/
+app/.cxx/
+.navigation/
+captures/
+
+# Local JDK / Gradle toolchain & utility folders
+gradle_tool/
+00 UTILITY/
+
+# Offline ML models, archives, binaries & Android packages
+*.gguf
+*.bin
+*.onnx
+*.tar.bz2
+*.apk
+*.aab
+
+# Secrets & Keystores
+*.keystore
+*.jks
+secrets.properties
+.env
+.env.*
+
+# OS / Diagnostic artifacts
+.DS_Store
+Thumbs.db
+*.hprof
+*.log
