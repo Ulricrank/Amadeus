@@ -22,6 +22,8 @@ gradle_tool/
 *.tar.bz2
 *.apk
 *.aab
+*.db
+*.vcf
 
 # Secrets & Keystores
 *.keystore

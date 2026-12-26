@@ -42,15 +42,20 @@ import com.amadeus.kurisu.core.mood.KurisuVisualState
 import com.amadeus.kurisu.core.mood.KurisuVisualStateMachine
 import com.amadeus.kurisu.core.mood.KurisuVisualTarget
 import com.amadeus.kurisu.core.mood.PatienceCounter
+import com.amadeus.kurisu.core.notes.MyNotesRepository
 import com.amadeus.kurisu.core.security.ApiKeyManager
+import com.amadeus.kurisu.core.tools.AmadeusCallScheduler
 import com.amadeus.kurisu.core.tools.EnginePrivacyPolicy
 import com.amadeus.kurisu.core.tools.LocalMacroFastPath
 import com.amadeus.kurisu.core.tools.ToolCall
 import com.amadeus.kurisu.core.tools.ToolRouter
 import com.amadeus.kurisu.data.database.dao.ChatSessionDao
 import com.amadeus.kurisu.data.database.dao.ConversationDao
+import com.amadeus.kurisu.data.database.entities.AmadeusEventEntity
 import com.amadeus.kurisu.data.database.entities.ChatSessionEntity
 import com.amadeus.kurisu.data.database.entities.ConversationMessage
+import com.amadeus.kurisu.data.database.entities.QuickNoteEntity
+import com.amadeus.kurisu.data.database.entities.ShoppingItemEntity
 import com.amadeus.kurisu.service.AmadeusServiceActions
 import com.amadeus.kurisu.service.WakeWordService
 import com.amadeus.kurisu.telephony.RealCallMonitor
@@ -91,7 +96,9 @@ class MainViewModel @Inject constructor(
     private val apiKeyManager: ApiKeyManager,
     private val userProfileRepository: UserProfileRepository,
     private val chatSessionDao: ChatSessionDao,
-    private val onnxVoiceLibraryManager: OnnxVoiceLibraryManager
+    private val onnxVoiceLibraryManager: OnnxVoiceLibraryManager,
+    private val myNotesRepository: MyNotesRepository,
+    private val amadeusCallScheduler: AmadeusCallScheduler
 ) : ViewModel() {
 
     companion object {
@@ -202,6 +209,22 @@ class MainViewModel @Inject constructor(
     val activeSessionMessages: StateFlow<List<ConversationMessage>> = _activeSessionId
         .flatMapLatest { sessionId -> conversationDao.getBySession(sessionId) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // ── Quick Talk Trigger & "Le mie note" State ──────────────────────────────
+    private val _quickTalkTrigger = MutableStateFlow(0L)
+    val quickTalkTrigger: StateFlow<Long> = _quickTalkTrigger.asStateFlow()
+
+    val shoppingItems: StateFlow<List<ShoppingItemEntity>> = myNotesRepository.shoppingItems
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val amadeusEvents: StateFlow<List<AmadeusEventEntity>> = myNotesRepository.events
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val quickNotes: StateFlow<List<QuickNoteEntity>> = myNotesRepository.quickNotes
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _noteExportStatusMessage = MutableStateFlow<String?>(null)
+    val noteExportStatusMessage: StateFlow<String?> = _noteExportStatusMessage.asStateFlow()
 
     private val inMemoryHistory = mutableListOf<LlmPromptBuilder.ChatMessage>()
     private val turnCounter = AtomicInteger(0)
@@ -863,6 +886,154 @@ class MainViewModel @Inject constructor(
         visualStateMachine.interruptImmediately(reopenMic = false)
         _uiState.value = UiState.Idle
         _pcmAmplitude.value = 0f
+    }
+
+    /**
+     * Tapping the avatar stops active speech/generation cleanly without auto-opening the microphone.
+     */
+    fun onAvatarTap() {
+        if (_uiState.value is UiState.Speaking ||
+            _uiState.value is UiState.Processing ||
+            visualState.value == KurisuVisualState.SPEAKING ||
+            visualState.value == KurisuVisualState.THINKING
+        ) {
+            onStopTts()
+        }
+    }
+
+    fun triggerQuickTalkEntry() {
+        _quickTalkTrigger.value = System.currentTimeMillis()
+    }
+
+    // ── "Le mie note" (Lista della spesa, I miei impegni, Note rapide) ───────
+    fun addShoppingItemManual(rawInput: String) {
+        val items = rawInput
+            .split(',', '\n')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            myNotesRepository.addShoppingItems(items)
+        }
+    }
+
+    fun toggleShoppingItem(id: Long, checked: Boolean) {
+        viewModelScope.launch {
+            myNotesRepository.toggleShoppingItem(id, checked)
+        }
+    }
+
+    fun clearCheckedShoppingItems() {
+        viewModelScope.launch {
+            myNotesRepository.clearCheckedShoppingItems()
+        }
+    }
+
+    fun deleteShoppingItem(id: Long) {
+        viewModelScope.launch {
+            myNotesRepository.deleteShoppingItem(id)
+        }
+    }
+
+    fun saveAmadeusEvent(
+        existingId: Long = 0L,
+        title: String,
+        notes: String,
+        eventEpochMillis: Long,
+        callReminderEnabled: Boolean,
+        callWindowStartEpochMillis: Long? = null,
+        callRandomMinMinutes: Int = 1,
+        callRandomMaxMinutes: Int = 10
+    ) {
+        val cleanTitle = title.trim().ifBlank { "Impegno Amadeus" }
+        val minM = callRandomMinMinutes.coerceIn(0, 120)
+        val maxM = callRandomMaxMinutes.coerceIn(minM, 180)
+        viewModelScope.launch {
+            val baseEntity = AmadeusEventEntity(
+                id = existingId,
+                title = cleanTitle,
+                notes = notes.trim(),
+                eventEpochMillis = eventEpochMillis,
+                callReminderEnabled = callReminderEnabled,
+                callWindowStartEpochMillis = callWindowStartEpochMillis,
+                callRandomMinMinutes = minM,
+                callRandomMaxMinutes = maxM,
+                isCompleted = false,
+                callNotified = false
+            )
+            val scheduledAt = if (callReminderEnabled) {
+                AmadeusCallScheduler.computeScheduledCallMillis(baseEntity)
+            } else {
+                null
+            }
+            val savedId = myNotesRepository.upsertEvent(
+                baseEntity.copy(scheduledCallEpochMillis = scheduledAt)
+            )
+            val effectiveId = if (existingId > 0L) existingId else savedId
+            if (callReminderEnabled && scheduledAt != null) {
+                amadeusCallScheduler.scheduleEventCall(
+                    baseEntity.copy(id = effectiveId, scheduledCallEpochMillis = scheduledAt),
+                    scheduledAt
+                )
+            } else {
+                amadeusCallScheduler.cancelEventCall(effectiveId)
+            }
+        }
+    }
+
+    fun toggleAmadeusEventCompleted(id: Long, completed: Boolean) {
+        viewModelScope.launch {
+            myNotesRepository.setEventCompleted(id, completed)
+            if (completed) {
+                amadeusCallScheduler.cancelEventCall(id)
+            }
+        }
+    }
+
+    fun deleteAmadeusEvent(id: Long) {
+        viewModelScope.launch {
+            amadeusCallScheduler.cancelEventCall(id)
+            myNotesRepository.deleteEvent(id)
+        }
+    }
+
+    fun saveQuickNote(id: Long = 0L, title: String, content: String) {
+        viewModelScope.launch {
+            myNotesRepository.saveQuickNote(id = id, title = title, content = content)
+        }
+    }
+
+    fun deleteQuickNote(id: Long) {
+        viewModelScope.launch {
+            myNotesRepository.deleteQuickNote(id)
+        }
+    }
+
+    fun exportQuickNoteToUri(note: QuickNoteEntity, asMarkdown: Boolean, uri: Uri) {
+        viewModelScope.launch {
+            val formatted = MyNotesRepository.formatNoteForExport(note, asMarkdown)
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Impossibile aprire il percorso di destinazione.")
+                    stream.bufferedWriter(Charsets.UTF_8).use { writer ->
+                        writer.write(formatted)
+                    }
+                }
+            }
+            _noteExportStatusMessage.value = result.fold(
+                onSuccess = {
+                    "Nota '${note.title}' esportata (${if (asMarkdown) ".md" else ".txt"})."
+                },
+                onFailure = { err ->
+                    "Errore esportazione nota: ${err.message ?: err.javaClass.simpleName}"
+                }
+            )
+        }
+    }
+
+    fun clearNoteExportStatus() {
+        _noteExportStatusMessage.value = null
     }
 
     fun setReactionDelayMs(delayMs: Long) {

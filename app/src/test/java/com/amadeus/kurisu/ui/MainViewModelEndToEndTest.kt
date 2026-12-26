@@ -24,7 +24,9 @@ import com.amadeus.kurisu.core.memory.MemoryStats
 import com.amadeus.kurisu.core.memory.MemoryTier
 import com.amadeus.kurisu.core.mood.KurisuVisualState
 import com.amadeus.kurisu.core.mood.PatienceCounter
+import com.amadeus.kurisu.core.notes.MyNotesRepository
 import com.amadeus.kurisu.core.security.ApiKeyManager
+import com.amadeus.kurisu.core.tools.AmadeusCallScheduler
 import com.amadeus.kurisu.core.tools.ToolCall
 import com.amadeus.kurisu.core.tools.ToolRouter
 import com.amadeus.kurisu.data.database.dao.ChatSessionDao
@@ -77,6 +79,8 @@ class MainViewModelEndToEndTest {
     private lateinit var userProfileRepository: UserProfileRepository
     private lateinit var chatSessionDao: ChatSessionDao
     private lateinit var onnxVoiceLibraryManager: OnnxVoiceLibraryManager
+    private lateinit var myNotesRepository: MyNotesRepository
+    private lateinit var amadeusCallScheduler: AmadeusCallScheduler
 
     private val callStateFlow = MutableStateFlow<RealCallMonitor.CallState>(RealCallMonitor.CallState.Idle)
     private val ttsAmpFlow = MutableStateFlow(0f)
@@ -178,6 +182,12 @@ class MainViewModelEndToEndTest {
             every { voices } returns this@MainViewModelEndToEndTest.onnxVoicesFlow
             every { hasSharedEspeak } returns MutableStateFlow(false)
         }
+        myNotesRepository = mockk(relaxed = true) {
+            every { shoppingItems } returns MutableStateFlow(emptyList())
+            every { events } returns MutableStateFlow(emptyList())
+            every { quickNotes } returns MutableStateFlow(emptyList())
+        }
+        amadeusCallScheduler = mockk(relaxed = true)
     }
 
     @After
@@ -203,7 +213,9 @@ class MainViewModelEndToEndTest {
             apiKeyManager = apiKeyManager,
             userProfileRepository = userProfileRepository,
             chatSessionDao = chatSessionDao,
-            onnxVoiceLibraryManager = onnxVoiceLibraryManager
+            onnxVoiceLibraryManager = onnxVoiceLibraryManager,
+            myNotesRepository = myNotesRepository,
+            amadeusCallScheduler = amadeusCallScheduler
         )
     }
 

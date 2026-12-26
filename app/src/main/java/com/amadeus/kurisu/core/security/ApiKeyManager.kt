@@ -76,6 +76,27 @@ class ApiKeyManager private constructor(
         )
     }
 
+    object LogRedactor {
+        private val SECRET_PATTERNS = listOf(
+            Regex("""AIza[0-9A-Za-z\-_]{16,}"""),
+            Regex("""AQ\.[0-9A-Za-z\-_.]{12,}"""),
+            Regex("""sk-[A-Za-z0-9\-_]{20,}""")
+        )
+        private val HEADER_PATTERN = Regex("""(?i)(x-goog-api-key\s*[:=]\s*)\S+""")
+        private val QUERY_KEY_PATTERN = Regex("""(?i)([?&]key=)[^&\s]+""")
+
+        fun redact(raw: String): String {
+            if (raw.isEmpty()) return raw
+            var out = raw
+            for (pattern in SECRET_PATTERNS) {
+                out = pattern.replace(out, "[REDACTED_KEY]")
+            }
+            out = HEADER_PATTERN.replace(out) { "${it.groupValues[1]}[REDACTED_KEY]" }
+            out = QUERY_KEY_PATTERN.replace(out) { "${it.groupValues[1]}[REDACTED_KEY]" }
+            return out
+        }
+    }
+
     private object AndroidKeyStoreBackend : KeyStoreBackend {
         override fun getOrCreateMasterKey(): SecretKey {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }

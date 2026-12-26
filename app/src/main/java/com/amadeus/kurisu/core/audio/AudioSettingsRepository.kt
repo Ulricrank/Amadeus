@@ -3,6 +3,7 @@ package com.amadeus.kurisu.core.audio
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -46,7 +47,15 @@ data class AudioSettingsState(
     val ttsSpeechRate: Float = AudioSettingsRepository.DEFAULT_TTS_SPEECH_RATE,
     val zeroActionSandboxEnabled: Boolean = false,
     val macroFastPathEnabled: Boolean = true,
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    val customRingtonePath: String = "",
+    val customRingtoneName: String = "",
+    val weatherCity: String = "",
+    val weatherLatitude: Double? = null,
+    val weatherLongitude: Double? = null,
+    val assistantActionsEnabled: Boolean = true,
+    val dndAutoDisableOnMorning: Boolean = false,
+    val dndAutoEnableOnNight: Boolean = false
 ) {
     fun effectiveGeminiPrimaryModel(): String =
         geminiCustomModel.trim().ifBlank { geminiPrimaryModel.trim().ifBlank { AudioSettingsRepository.DEFAULT_GEMINI_PRIMARY_MODEL } }
@@ -87,6 +96,15 @@ class AudioSettingsRepository @Inject constructor(
         val KEY_ZERO_ACTION_SANDBOX = booleanPreferencesKey("zero_action_sandbox_enabled")
         val KEY_MACRO_FAST_PATH = booleanPreferencesKey("macro_fast_path_enabled")
         val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+
+        val KEY_CUSTOM_RINGTONE_PATH = stringPreferencesKey("custom_ringtone_path")
+        val KEY_CUSTOM_RINGTONE_NAME = stringPreferencesKey("custom_ringtone_name")
+        val KEY_WEATHER_CITY = stringPreferencesKey("weather_city")
+        val KEY_WEATHER_LATITUDE = doublePreferencesKey("weather_latitude")
+        val KEY_WEATHER_LONGITUDE = doublePreferencesKey("weather_longitude")
+        val KEY_ASSISTANT_ACTIONS_ENABLED = booleanPreferencesKey("assistant_actions_enabled")
+        val KEY_DND_AUTO_DISABLE_MORNING = booleanPreferencesKey("dnd_auto_disable_on_morning")
+        val KEY_DND_AUTO_ENABLE_NIGHT = booleanPreferencesKey("dnd_auto_enable_on_night")
 
         const val DEFAULT_OPEN_EARS_TIMEOUT_MIN = 20
         const val MIN_OPEN_EARS_TIMEOUT_MIN = 15
@@ -161,7 +179,15 @@ class AudioSettingsRepository @Inject constructor(
             ttsSpeechRate = rate,
             zeroActionSandboxEnabled = prefs[KEY_ZERO_ACTION_SANDBOX] ?: false,
             macroFastPathEnabled = prefs[KEY_MACRO_FAST_PATH] ?: true,
-            onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: false
+            onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: false,
+            customRingtonePath = prefs[KEY_CUSTOM_RINGTONE_PATH].orEmpty(),
+            customRingtoneName = prefs[KEY_CUSTOM_RINGTONE_NAME].orEmpty(),
+            weatherCity = prefs[KEY_WEATHER_CITY].orEmpty(),
+            weatherLatitude = prefs[KEY_WEATHER_LATITUDE],
+            weatherLongitude = prefs[KEY_WEATHER_LONGITUDE],
+            assistantActionsEnabled = prefs[KEY_ASSISTANT_ACTIONS_ENABLED] ?: true,
+            dndAutoDisableOnMorning = prefs[KEY_DND_AUTO_DISABLE_MORNING] ?: false,
+            dndAutoEnableOnNight = prefs[KEY_DND_AUTO_ENABLE_NIGHT] ?: false
         )
     }
 
@@ -244,5 +270,36 @@ class AudioSettingsRepository @Inject constructor(
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
         dataStore.edit { it[KEY_ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun setCustomRingtone(path: String, displayName: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_CUSTOM_RINGTONE_PATH] = path.trim()
+            prefs[KEY_CUSTOM_RINGTONE_NAME] = displayName.trim()
+        }
+    }
+
+    suspend fun setWeatherLocation(city: String, latitude: Double?, longitude: Double?) {
+        dataStore.edit { prefs ->
+            prefs[KEY_WEATHER_CITY] = city.trim()
+            if (latitude != null && longitude != null) {
+                prefs[KEY_WEATHER_LATITUDE] = latitude
+                prefs[KEY_WEATHER_LONGITUDE] = longitude
+            } else {
+                prefs.remove(KEY_WEATHER_LATITUDE)
+                prefs.remove(KEY_WEATHER_LONGITUDE)
+            }
+        }
+    }
+
+    suspend fun setAssistantActionsEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_ASSISTANT_ACTIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setDndAutomation(disableOnMorning: Boolean, enableOnNight: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DND_AUTO_DISABLE_MORNING] = disableOnMorning
+            prefs[KEY_DND_AUTO_ENABLE_NIGHT] = enableOnNight
+        }
     }
 }

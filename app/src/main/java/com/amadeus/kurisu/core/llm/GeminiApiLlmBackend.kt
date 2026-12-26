@@ -53,6 +53,11 @@ internal interface GeminiHttpClient {
         apiKey: String,
         jsonBody: String
     ): GeminiHttpResult
+
+    fun getJson(
+        url: String,
+        apiKey: String
+    ): GeminiHttpResult = GeminiHttpResult(statusCode = 404, errorBody = "Not implemented")
 }
 
 internal object HttpUrlConnectionGeminiClient : GeminiHttpClient {
@@ -88,6 +93,29 @@ internal object HttpUrlConnectionGeminiClient : GeminiHttpClient {
         streaming = false,
         onCancelHook = null
     )
+
+    override fun getJson(
+        url: String,
+        apiKey: String
+    ): GeminiHttpResult {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            doInput = true
+            useCaches = false
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = PING_READ_TIMEOUT_MS
+            setRequestProperty("Accept", "application/json")
+            // SECURITY: API key strictly in header, never in URL query parameters
+            setRequestProperty("x-goog-api-key", apiKey)
+        }
+        val status = conn.responseCode
+        val body = runCatching {
+            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+            stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }
+        }.getOrNull()
+        conn.disconnect()
+        return GeminiHttpResult(statusCode = status, errorBody = body)
+    }
 
     private fun executePost(
         url: String,
@@ -300,6 +328,92 @@ class GeminiApiLlmBackend internal constructor(
                         mapHttpErrorMessage(res.statusCode, model, res.errorBody)
                     )
                 )
+            }
+        } catch (e: Exception) {
+            Result.failure(mapNetworkException(e))
+        }
+    }
+
+    suspend fun generateJsonCompletion(
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 512,
+        temperature: Double = 0.2
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val apiKey = apiKeyManager.getApiKey()
+            ?: return@withContext Result.failure(
+                GeminiBackendException(
+                    statusCode = null,
+                    message = "Chiave API Gemini mancante. Configurala nelle Impostazioni (BYOK)."
+                )
+            )
+
+        val settings = audioSettingsRepository.getSnapshot()
+        val primaryModel = settings.effectiveGeminiPrimaryModel()
+        val fallbackModel = settings.effectiveGeminiFallbackModel()
+
+        val payload = JSONObject().apply {
+            if (systemPrompt.isNotBlank()) {
+                put("system_instruction", JSONObject().apply {
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().put("text", systemPrompt))
+                    })
+                })
+            }
+            put("contents", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().put("text", userPrompt))
+                    })
+                })
+            })
+            put("generationConfig", JSONObject().apply {
+                put("temperature", temperature.coerceIn(0.0, 2.0))
+                put("maxOutputTokens", maxTokens.coerceIn(64, 4096))
+                put("responseMimeType", "application/json")
+            })
+        }.toString()
+
+        return@withContext try {
+            var activeModel = primaryModel
+            var res = httpClient.postJson(
+                buildEndpointUrl(activeModel, streaming = false),
+                apiKey,
+                payload
+            )
+
+            if ((res.statusCode == 429 || res.statusCode == 503) &&
+                !fallbackModel.equals(primaryModel, ignoreCase = true)
+            ) {
+                Log.w(TAG, "JSON completion primary $primaryModel returned HTTP ${res.statusCode}; retrying once on fallback $fallbackModel")
+                activeModel = fallbackModel
+                res = httpClient.postJson(
+                    buildEndpointUrl(activeModel, streaming = false),
+                    apiKey,
+                    payload
+                )
+            }
+
+            if (res.statusCode !in 200..299) {
+                return@withContext Result.failure(
+                    GeminiBackendException(
+                        res.statusCode,
+                        mapHttpErrorMessage(res.statusCode, activeModel, res.errorBody)
+                    )
+                )
+            }
+
+            val rawBody = res.errorBody.orEmpty()
+            val text = if (rawBody.isBlank()) {
+                ""
+            } else {
+                extractTextParts(JSONObject(rawBody)).joinToString("")
+            }
+            if (text.isBlank()) {
+                Result.failure(GeminiBackendException(res.statusCode, "Risposta JSON vuota da Gemini."))
+            } else {
+                Result.success(text)
             }
         } catch (e: Exception) {
             Result.failure(mapNetworkException(e))

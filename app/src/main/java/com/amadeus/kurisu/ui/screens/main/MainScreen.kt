@@ -107,6 +107,7 @@ fun MainScreen(
     frameCache: KurisuFrameCache? = null,
     onNavigateToPermissions: () -> Unit,
     onNavigateToCall: () -> Unit = {},
+    onNavigateToMyNotes: (tabIndex: Int, calendarView: Boolean) -> Unit = { _, _ -> },
     onDisconnectSession: () -> Unit = {},
 ) {
     val uiState       by viewModel.uiState.collectAsStateWithLifecycle()
@@ -219,6 +220,25 @@ fun MainScreen(
                         Text(
                             text = "Nuova conversazione",
                             color = AmadeusGreen,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            coroutineScope.launch { drawerState.close() }
+                            onNavigateToMyNotes(0, false)
+                        },
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Le mie note & impegni",
+                            color = TerminalGreen,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp
@@ -340,7 +360,7 @@ fun MainScreen(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = { viewModel.onTapToInterrupt() }
+                    onClick = { viewModel.onAvatarTap() }
                 ),
         )
 
