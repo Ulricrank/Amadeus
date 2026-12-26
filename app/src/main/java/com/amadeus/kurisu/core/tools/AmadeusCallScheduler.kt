@@ -16,6 +16,10 @@ import java.io.FileOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.random.Random
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Computes randomized "Amadeus Calling" reminder windows and schedules them via [AlarmManager].
@@ -29,12 +33,11 @@ class AmadeusCallScheduler @Inject constructor(
     internal var alarmSetter: (exact: Boolean, triggerAtMillis: Long, pendingIntent: PendingIntent) -> Unit =
         { exact, triggerAtMillis, pendingIntent ->
             val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            if (am != null) {
-                if (exact) {
-                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-                } else {
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-                }
+            checkNotNull(am) { "AlarmManager non disponibile" }
+            if (exact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
             }
         }
 
@@ -54,32 +57,44 @@ class AmadeusCallScheduler @Inject constructor(
 
     fun canScheduleExactAlarms(): Boolean = exactAlarmCapabilityChecker()
 
+    internal var nowProvider: () -> Long = { System.currentTimeMillis() }
+
+    private fun register(id: Long, title: String, notes: String, eventAt: Long, at: Long): Long? {
+        return try {
+            val pi = pendingIntentFactory(id, title, notes, eventAt)
+            val exact = canScheduleExactAlarms()
+            try {
+                alarmSetter(exact, at, pi)
+            } catch (denied: SecurityException) {
+                if (!exact) throw denied
+                alarmSetter(false, at, pi)
+            }
+            at
+        } catch (failure: Exception) {
+            runCatching { android.util.Log.e("AmadeusAlarm", "Cannot register alarm $id", failure) }
+            null
+        }
+    }
+
     fun scheduleEventCall(
         event: AmadeusEventEntity,
         triggerAtMillisOverride: Long? = null
     ): Long? {
-        if (!event.callReminderEnabled && triggerAtMillisOverride == null) return null
-        val triggerAt = triggerAtMillisOverride
-            ?: event.scheduledCallEpochMillis
-            ?: computeScheduledCallMillis(event)
-
-        val pi = pendingIntentFactory(
-            event.id,
-            event.title,
-            event.notes,
-            event.eventEpochMillis
-        )
-        val exact = canScheduleExactAlarms()
-        runCatching {
-            alarmSetter(exact, triggerAt, pi)
-        }
-        return triggerAt
+        if (!event.callReminderEnabled || event.isCompleted || event.callNotified) return null
+        val now = nowProvider()
+        val at = triggerAtMillisOverride ?: event.scheduledCallEpochMillis
+            ?: computeScheduledCallMillis(event, nowMillis = now) ?: return null
+        if (at <= now || at >= event.eventEpochMillis) return null
+        return register(event.id, event.title, event.notes, event.eventEpochMillis, at)
     }
 
-    fun cancelEventCall(eventId: Long) {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val pi = pendingIntentFactory(eventId, "", "", 0L)
-        runCatching { am.cancel(pi) }
+    fun cancelEventCall(eventId: Long): Boolean = try {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.cancel(pendingIntentFactory(eventId, "", "", 0L))
+        true
+    } catch (failure: Exception) {
+        runCatching { android.util.Log.e("AmadeusAlarm", "Cannot cancel alarm $eventId", failure) }
+        false
     }
 
     fun rescheduleInThreeMinutes(
@@ -87,62 +102,40 @@ class AmadeusCallScheduler @Inject constructor(
         title: String,
         notes: String,
         eventEpochMillis: Long,
-        nowMillis: Long = System.currentTimeMillis()
-    ): Long {
-        val nextMillis = nowMillis + REAL_CALL_DEFER_MS
-        val pi = pendingIntentFactory(
-            eventId,
-            title,
-            notes,
-            eventEpochMillis
-        )
-        runCatching {
-            alarmSetter(canScheduleExactAlarms(), nextMillis, pi)
-        }
-        return nextMillis
+        nowMillis: Long = nowProvider()
+    ): Long? {
+        val next = nowMillis + REAL_CALL_DEFER_MS
+        if (next >= eventEpochMillis) return null
+        return register(eventId, title, notes, eventEpochMillis, next)
     }
 
-    fun scheduleTestCallInFiveSeconds(nowMillis: Long = System.currentTimeMillis()): Long {
-        val triggerAt = nowMillis + 5_000L
-        val pi = pendingIntentFactory(
-            TEST_SIMULATED_EVENT_ID,
-            "Simulazione Amadeus Calling",
-            "Verifica suoneria, blocco schermo e sintesi vocale di Kurisu.",
-            triggerAt + 15 * 60_000L
-        )
-        runCatching {
-            alarmSetter(canScheduleExactAlarms(), triggerAt, pi)
-        }
-        return triggerAt
+    fun scheduleTestCallInFiveSeconds(nowMillis: Long = nowProvider()): Long? {
+        val at = nowMillis + 5_000L
+        return register(TEST_SIMULATED_EVENT_ID, "Simulazione Amadeus Calling",
+            "Verifica suoneria, blocco schermo e sintesi vocale di Kurisu.", at + 900_000L, at)
     }
 
-    suspend fun importCustomRingtone(uri: Uri): Result<Pair<String, String>> = runCatching {
-        val resolver = context.contentResolver
-        val displayName = resolveDisplayName(uri) ?: "suoneria_amadeus"
-        val ext = displayName.substringAfterLast('.', "mp3")
-            .lowercase()
-            .takeIf { it in setOf("mp3", "wav", "ogg", "m4a") }
-            ?: "mp3"
+    private val ringtoneLock = Mutex()
 
-        val ringtoneDir = File(context.filesDir, "ringtones").apply { mkdirs() }
-        // Keep only the latest custom ringtone to avoid storage bloat
-        ringtoneDir.listFiles()?.forEach { old -> if (old.isFile) old.delete() }
-
-        val destFile = File(ringtoneDir, "kurisu_ringtone_${System.currentTimeMillis()}.$ext")
-        val stream = resolver.openInputStream(uri)
-            ?: throw IllegalStateException("Impossibile aprire il file audio selezionato.")
-        stream.use { input ->
-            FileOutputStream(destFile).use { out ->
-                input.copyTo(out)
+    suspend fun importCustomRingtone(uri: Uri): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
+        ringtoneLock.withLock {
+            try {
+                val name = resolveDisplayName(uri) ?: "suoneria_amadeus"
+                val ext = name.substringAfterLast('.', "mp3").lowercase()
+                    .takeIf { it in setOf("mp3", "wav", "ogg", "m4a") } ?: "mp3"
+                val dir = File(context.filesDir, "ringtones").apply { mkdirs() }
+                val file = replaceRingtone(dir, ext, {
+                    checkNotNull(context.contentResolver.openInputStream(uri)) {
+                        "Impossibile aprire il file audio selezionato."
+                    }
+                }) { audioSettingsRepository.setCustomRingtone(it.absolutePath, name) }
+                Result.success(file.absolutePath to name)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Result.failure<Pair<String, String>>(failure)
             }
         }
-        if (destFile.length() == 0L) {
-            destFile.delete()
-            throw IllegalStateException("File audio vuoto.")
-        }
-
-        audioSettingsRepository.setCustomRingtone(destFile.absolutePath, displayName)
-        destFile.absolutePath to displayName
     }
 
     private fun resolveDisplayName(uri: Uri): String? {
@@ -196,16 +189,37 @@ class AmadeusCallScheduler @Inject constructor(
             event: AmadeusEventEntity,
             random: Random = Random.Default,
             nowMillis: Long = System.currentTimeMillis()
-        ): Long {
-            val windowStart = event.callWindowStartEpochMillis
-            if (windowStart != null && windowStart > 0L) {
-                val minM = event.callRandomMinMinutes.coerceIn(0, 120)
-                val maxM = event.callRandomMaxMinutes.coerceIn(minM, 180)
-                val delayMinutes = if (maxM <= minM) minM else random.nextInt(minM, maxM + 1)
-                return windowStart + delayMinutes * 60_000L
+        ): Long? {
+            val end = event.eventEpochMillis
+            if (end <= nowMillis) return null
+            val start = event.callWindowStartEpochMillis
+            if (start != null) {
+                if (start >= end || start < 0L) return null
+                val min = event.callRandomMinMinutes.coerceIn(0, 120)
+                val max = event.callRandomMaxMinutes.coerceIn(min, 180)
+                val slots = (min..max).map { start + it * 60_000L }
+                    .filter { it > nowMillis && it < end }
+                return slots.randomOrNull(random)
             }
-            val leadTarget = event.eventEpochMillis - DEFAULT_LEAD_MINUTES * 60_000L
-            return maxOf(nowMillis + 10_000L, leadTarget)
+            return maxOf(nowMillis + 10_000L, end - DEFAULT_LEAD_MINUTES * 60_000L)
+                .takeIf { it < end }
+        }
+
+        internal suspend fun replaceRingtone(
+            dir: File, ext: String, open: () -> java.io.InputStream, persist: suspend (File) -> Unit
+        ): File {
+            val previous = dir.listFiles()?.filter { it.isFile && it.name.startsWith("kurisu_ringtone_") }
+            val candidate = File.createTempFile("kurisu_ringtone_", ".$ext", dir)
+            try {
+                open().use { input -> FileOutputStream(candidate).use { input.copyTo(it) } }
+                check(candidate.length() > 0) { "File audio vuoto." }
+                persist(candidate)
+            } catch (failure: Throwable) {
+                candidate.delete()
+                throw failure
+            }
+            previous?.forEach { old -> runCatching { old.delete() } }
+            return candidate
         }
     }
 }

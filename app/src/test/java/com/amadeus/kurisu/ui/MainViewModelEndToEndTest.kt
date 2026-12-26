@@ -496,4 +496,35 @@ class MainViewModelEndToEndTest {
         coVerify(exactly = 1) { chatSessionDao.deleteById("old_chat_1") }
         coVerify(exactly = 1) { conversationDao.deleteSession("old_chat_1") }
     }
+
+    @Test
+    fun reopeningPendingReminderRegistersAlarmAgain() = runTest(testDispatcher) {
+        val event = com.amadeus.kurisu.data.database.entities.AmadeusEventEntity(
+            id = 42L, title = "Test", eventEpochMillis = System.currentTimeMillis() + 3_600_000L,
+            callReminderEnabled = true, isCompleted = true
+        )
+        coEvery { myNotesRepository.getEventById(42L) } returns event
+        every { amadeusCallScheduler.scheduleEventCall(any(), any()) } returns 1L
+        val vm = createViewModel()
+        vm.toggleAmadeusEventCompleted(42L, false)
+        advanceUntilIdle()
+        verify(exactly = 1) {
+            amadeusCallScheduler.scheduleEventCall(match { it.id == 42L && !it.isCompleted }, any())
+        }
+    }
+
+    @Test
+    fun editingTitlePreservesCompletionAndDelivery() = runTest(testDispatcher) {
+        val event = com.amadeus.kurisu.data.database.entities.AmadeusEventEntity(
+            id = 42L, title = "Test", eventEpochMillis = System.currentTimeMillis() + 3_600_000L,
+            callReminderEnabled = true, isCompleted = true, callNotified = true
+        )
+        coEvery { myNotesRepository.getEventById(42L) } returns event
+        every { amadeusCallScheduler.cancelEventCall(42L) } returns true
+        val vm = createViewModel()
+        vm.saveAmadeusEvent(42L, "Nuovo", "", event.eventEpochMillis, true)
+        advanceUntilIdle()
+        coVerify { myNotesRepository.upsertEvent(match { it.isCompleted && it.callNotified && it.title == "Nuovo" }) }
+        verify(exactly = 0) { amadeusCallScheduler.scheduleEventCall(any(), any()) }
+    }
 }

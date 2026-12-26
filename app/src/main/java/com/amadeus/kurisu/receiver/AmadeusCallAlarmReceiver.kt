@@ -70,6 +70,7 @@ class AmadeusCallAlarmReceiver : BroadcastReceiver() {
             nowProvider()
         )
 
+        if (eventEpochMillis <= nowProvider()) return
         val currentRealState = realCallMonitor.callState.value
         val isRealCallBusy = currentRealState is RealCallMonitor.CallState.Ringing ||
             currentRealState is RealCallMonitor.CallState.Active

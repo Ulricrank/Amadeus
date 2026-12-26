@@ -114,28 +114,28 @@ class ToolRouter @Inject constructor(
 
         private val LOCAL_DATE_TIME_FORMATTERS = listOf(
             DateTimeFormatter.ISO_LOCAL_DATE_TIME,
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"),
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"),
-            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"),
-            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss"),
-            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"),
-            DateTimeFormatter.ofPattern("dd/MM/yyyy'T'HH:mm"),
-            DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm"),
-            DateTimeFormatter.ofPattern("dd-MM-yyyy'T'HH:mm")
+            DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm:ss").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("dd/MM/uuuu'T'HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("dd-MM-uuuu HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("dd-MM-uuuu'T'HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT)
         )
 
         private val DATE_ONLY_FORMATTERS = listOf(
             DateTimeFormatter.ISO_LOCAL_DATE,
-            DateTimeFormatter.ofPattern("dd/MM/yyyy"),
-            DateTimeFormatter.ofPattern("dd-MM-yyyy")
+            DateTimeFormatter.ofPattern("dd/MM/uuuu").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("dd-MM-uuuu").withResolverStyle(java.time.format.ResolverStyle.STRICT)
         )
 
         private val TIME_ONLY_FORMATTERS = listOf(
-            DateTimeFormatter.ofPattern("HH:mm:ss"),
-            DateTimeFormatter.ofPattern("HH:mm"),
-            DateTimeFormatter.ofPattern("H:mm"),
-            DateTimeFormatter.ofPattern("HH.mm"),
-            DateTimeFormatter.ofPattern("H.mm")
+            DateTimeFormatter.ofPattern("HH:mm:ss").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("H:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("HH.mm").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("H.mm").withResolverStyle(java.time.format.ResolverStyle.STRICT)
         )
 
         internal fun parseCalendarTimeRangeMillis(
@@ -166,7 +166,6 @@ class ToolRouter @Inject constructor(
         ): Long? {
             val trimmedIso = datetimeIso.trim()
             if (trimmedIso.isNotEmpty()) {
-                runCatching { return Instant.parse(trimmedIso).toEpochMilli() }
                 runCatching { return OffsetDateTime.parse(trimmedIso).toInstant().toEpochMilli() }
                 runCatching { return ZonedDateTime.parse(trimmedIso).toInstant().toEpochMilli() }
 
@@ -185,13 +184,15 @@ class ToolRouter @Inject constructor(
 
                 // Date-only passed in datetimeIso (e.g. "2026-12-06")
                 parseLocalDate(trimmedIso)?.let { parsedDate ->
-                    val time = parseLocalTime(timeRaw) ?: LocalTime.of(9, 0)
+                    val time = if (timeRaw.isBlank()) LocalTime.of(9, 0) else parseLocalTime(timeRaw) ?: return null
                     return LocalDateTime.of(parsedDate, time).atZone(zoneId).toInstant().toEpochMilli()
                 }
             }
 
+            if (trimmedIso.isNotEmpty()) return null
             val parsedDate = parseLocalDate(dateRaw)
             val parsedTime = parseLocalTime(timeRaw)
+            if (dateRaw.isNotBlank() && parsedDate == null || timeRaw.isNotBlank() && parsedTime == null) return null
             if (parsedDate != null || parsedTime != null) {
                 val baseDate = parsedDate ?: Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
                 val baseTime = parsedTime ?: LocalTime.of(9, 0)
@@ -405,26 +406,16 @@ class ToolRouter @Inject constructor(
 
     private suspend fun executeAddCalendarEvent(call: ToolCall.AddCalendarEvent): ExecutionResult {
         val zoneId = ZoneId.systemDefault()
-        val (beginMillis, endMillis) = parseCalendarTimeRangeMillis(call, zoneId = zoneId)
+        val now = System.currentTimeMillis()
+        if ((call.startMillis ?: 0L) <= 0L &&
+            resolveCalendarStartMillis(call.datetimeIso, call.date, call.time, zoneId, now) == null
+        ) return ExecutionResult(call.name, false, "Data o ora non valida.")
+        val (beginMillis, endMillis) = parseCalendarTimeRangeMillis(call, zoneId, now)
         val cleanTitle = call.title.ifBlank { "Evento Amadeus" }
-        val eventDate = Instant.ofEpochMilli(beginMillis).atZone(zoneId).toLocalDate()
-        val windowStartMillis = if (call.callWindowStartIso.isNotBlank()) {
-            resolveCalendarStartMillis(
-                datetimeIso = call.callWindowStartIso,
-                dateRaw = eventDate.toString(),
-                timeRaw = "",
-                zoneId = zoneId,
-                nowMillis = beginMillis
-            ) ?: resolveCalendarStartMillis(
-                datetimeIso = "",
-                dateRaw = eventDate.toString(),
-                timeRaw = call.callWindowStartIso,
-                zoneId = zoneId,
-                nowMillis = beginMillis
-            )
-        } else {
-            null
-        }
+        val windowStartMillis = if (call.callReminder && call.callWindowStartIso.isNotBlank()) {
+            resolveCalendarStartMillis(call.callWindowStartIso, "", "", zoneId, beginMillis)
+                ?: return ExecutionResult(call.name, false, "Orario della finestra non valido.")
+        } else null
 
         val initialEntity = AmadeusEventEntity(
             title = cleanTitle,
@@ -440,6 +431,9 @@ class ToolRouter @Inject constructor(
         } else {
             null
         }
+        if (call.callReminder && scheduledCallMillis == null) {
+            return ExecutionResult(call.name, false, "Nessun orario disponibile prima dell’impegno.")
+        }
         val persistedId = myNotesRepository.upsertEvent(
             initialEntity.copy(scheduledCallEpochMillis = scheduledCallMillis)
         )
@@ -453,7 +447,10 @@ class ToolRouter @Inject constructor(
             .format(DateTimeFormatter.ofPattern("HH:mm dd/MM"))
 
         if (call.callReminder && scheduledCallMillis != null) {
-            amadeusCallScheduler.scheduleEventCall(persistedEntity, scheduledCallMillis)
+            if (amadeusCallScheduler.scheduleEventCall(persistedEntity, scheduledCallMillis) == null) {
+                myNotesRepository.updateScheduledCall(persistedId, null)
+                return ExecutionResult(call.name, false, "Impegno salvato. Chiamata non programmata.")
+            }
             val callTimeFmt = Instant.ofEpochMilli(scheduledCallMillis)
                 .atZone(zoneId)
                 .format(DateTimeFormatter.ofPattern("HH:mm"))

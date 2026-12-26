@@ -10,6 +10,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Detect Git object format
+        run: |
+          case ${#GITHUB_SHA} in
+            64) echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV" ;;
+            40) echo "GIT_DEFAULT_HASH=sha1" >> "$GITHUB_ENV" ;;
+            *) exit 1 ;;
+          esac
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -27,6 +35,23 @@ jobs:
 
       - name: Run Unit Tests and Assemble Debug APK
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Verify APK and report test results
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          unzip -tq "$apk"
+          unzip -p "$apk" AndroidManifest.xml > /dev/null
+          python3 - <<'PYTEST'
+          import os
+          import pathlib
+          import xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in pathlib.Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")]
+          totals = {k: sum(int(s.get(k, 0)) for s in suites) for k in ("tests", "skipped", "errors", "failures")}
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print("Unit tests:", totals, file=summary)
+          if totals["tests"] <= totals["skipped"] or totals["errors"] or totals["failures"]:
+              raise SystemExit("Missing or failed unit tests")
+          PYTEST
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4

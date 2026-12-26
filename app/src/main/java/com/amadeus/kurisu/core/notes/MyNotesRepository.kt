@@ -88,7 +88,7 @@ class MyNotesRepository @Inject constructor(
     suspend fun markCallNotified(id: Long, notified: Boolean = true) =
         amadeusEventDao.markCallNotified(id, notified)
 
-    suspend fun updateScheduledCall(id: Long, scheduledEpochMillis: Long) =
+    suspend fun updateScheduledCall(id: Long, scheduledEpochMillis: Long?) =
         amadeusEventDao.updateScheduledCall(id, scheduledEpochMillis)
 
     // ── Quick Notes & Export ─────────────────────────────────────────────────

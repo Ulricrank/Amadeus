@@ -65,7 +65,11 @@ class BootReceiver : BroadcastReceiver() {
                     runCatching {
                         myNotesRepository.getPendingCallReminders()
                             .filter { (it.scheduledCallEpochMillis ?: 0L) > now }
-                            .forEach { ev -> callScheduler.scheduleEventCall(ev) }
+                            .forEach { ev ->
+                                if (callScheduler.scheduleEventCall(ev) == null) {
+                                    myNotesRepository.updateScheduledCall(ev.id, null)
+                                }
+                            }
                     }
                 } finally {
                     pendingResult.finish()

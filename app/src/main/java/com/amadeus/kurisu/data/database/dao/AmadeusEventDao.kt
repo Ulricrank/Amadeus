@@ -39,7 +39,7 @@ interface AmadeusEventDao {
     suspend fun markCallNotified(id: Long, notified: Boolean)
 
     @Query("UPDATE amadeus_events SET scheduledCallEpochMillis = :scheduledEpochMillis WHERE id = :id")
-    suspend fun updateScheduledCall(id: Long, scheduledEpochMillis: Long)
+    suspend fun updateScheduledCall(id: Long, scheduledEpochMillis: Long?)
 
     @Query("DELETE FROM amadeus_events WHERE id = :id")
     suspend fun deleteById(id: Long)

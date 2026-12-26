@@ -514,7 +514,7 @@ private fun EventsAndCalendarTab(
                                     val dayEvents = eventsByDate[cellDate].orEmpty()
                                     val isSelected = cellDate == selectedDate
                                     val isToday = cellDate == today
-                                    val hasAmadeusCall = dayEvents.any { it.callReminderEnabled && !it.isCompleted }
+                                    val hasAmadeusCall = dayEvents.any { it.scheduledCallEpochMillis != null && !it.isCompleted && !it.callNotified }
 
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -706,7 +706,7 @@ private fun EventCardItem(
                         fontSize = 11.sp
                     )
                 }
-                if (event.callReminderEnabled) {
+                if (event.callReminderEnabled && !event.isCompleted && !event.callNotified) {
                     val callTimeStr = event.scheduledCallEpochMillis?.let { ms ->
                         Instant.ofEpochMilli(ms).atZone(zoneId).format(DateTimeFormatter.ofPattern("HH:mm", Locale.ITALIAN))
                     }.orEmpty()
@@ -726,7 +726,7 @@ private fun EventCardItem(
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = buildString {
-                                append("AMADEUS CALLING")
+                                append(if (callTimeStr.isEmpty()) "Chiamata non programmata" else "AMADEUS CALLING")
                                 if (callTimeStr.isNotEmpty()) append(" (~$callTimeStr)")
                                 if (event.callNotified) append(" · Inviata")
                             },
@@ -765,7 +765,7 @@ private fun EventEditorDialog(
 
     var title by remember { mutableStateOf(initialEvent?.title.orEmpty()) }
     var notes by remember { mutableStateOf(initialEvent?.notes.orEmpty()) }
-    var dateStr by remember { mutableStateOf(initDate.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))) }
+    var dateStr by remember { mutableStateOf(initDate.format(eventDateFormat)) }
     var timeStr by remember { mutableStateOf(initTime.format(DateTimeFormatter.ofPattern("HH:mm"))) }
     var callReminder by remember { mutableStateOf(initialEvent?.callReminderEnabled ?: false) }
     var windowStartTime by remember { mutableStateOf(initWindowTime) }
@@ -930,13 +930,13 @@ private fun EventEditorDialog(
                         return@TextButton
                     }
                     val parsedDate = runCatching {
-                        LocalDate.parse(dateStr.trim(), DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                        LocalDate.parse(dateStr.trim(), eventDateFormat)
                     }.getOrElse {
                         validationError = "Formato data non valido (usa gg/mm/aaaa)."
                         return@TextButton
                     }
                     val parsedTime = runCatching {
-                        LocalTime.parse(timeStr.trim(), DateTimeFormatter.ofPattern("H:mm"))
+                        LocalTime.parse(timeStr.trim(), eventTimeFormat)
                     }.getOrElse {
                         validationError = "Formato ora non valido (usa HH:mm)."
                         return@TextButton
@@ -944,7 +944,7 @@ private fun EventEditorDialog(
 
                     val windowMs = if (callReminder && windowStartTime.isNotBlank()) {
                         val wt = runCatching {
-                            LocalTime.parse(windowStartTime.trim(), DateTimeFormatter.ofPattern("H:mm"))
+                            LocalTime.parse(windowStartTime.trim(), eventTimeFormat)
                         }.getOrElse {
                             validationError = "Formato ora finestra non valido (usa HH:mm)."
                             return@TextButton
@@ -1230,3 +1230,8 @@ private fun QuickNotesTab(
         )
     }
 }
+
+internal val eventDateFormat = DateTimeFormatter.ofPattern("dd/MM/uuuu")
+    .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+internal val eventTimeFormat = DateTimeFormatter.ofPattern("H:mm")
+    .withResolverStyle(java.time.format.ResolverStyle.STRICT)

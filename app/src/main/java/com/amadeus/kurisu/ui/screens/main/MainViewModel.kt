@@ -43,6 +43,8 @@ import com.amadeus.kurisu.core.mood.KurisuVisualStateMachine
 import com.amadeus.kurisu.core.mood.KurisuVisualTarget
 import com.amadeus.kurisu.core.mood.PatienceCounter
 import com.amadeus.kurisu.core.notes.MyNotesRepository
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.amadeus.kurisu.core.security.ApiKeyManager
 import com.amadeus.kurisu.core.tools.AmadeusCallScheduler
 import com.amadeus.kurisu.core.tools.EnginePrivacyPolicy
@@ -948,8 +950,15 @@ class MainViewModel @Inject constructor(
         val cleanTitle = title.trim().ifBlank { "Impegno Amadeus" }
         val minM = callRandomMinMinutes.coerceIn(0, 120)
         val maxM = callRandomMaxMinutes.coerceIn(minM, 180)
-        viewModelScope.launch {
-            val baseEntity = AmadeusEventEntity(
+        editEvent {
+            val old = if (existingId > 0) {
+                myNotesRepository.getEventById(existingId) ?: return@editEvent
+            } else null
+            val sameTiming = old != null && old.eventEpochMillis == eventEpochMillis &&
+                old.callReminderEnabled == callReminderEnabled &&
+                old.callWindowStartEpochMillis == callWindowStartEpochMillis &&
+                old.callRandomMinMinutes == minM && old.callRandomMaxMinutes == maxM
+            persistEvent(AmadeusEventEntity(
                 id = existingId,
                 title = cleanTitle,
                 notes = notes.trim(),
@@ -958,41 +967,57 @@ class MainViewModel @Inject constructor(
                 callWindowStartEpochMillis = callWindowStartEpochMillis,
                 callRandomMinMinutes = minM,
                 callRandomMaxMinutes = maxM,
-                isCompleted = false,
-                callNotified = false
-            )
-            val scheduledAt = if (callReminderEnabled) {
-                AmadeusCallScheduler.computeScheduledCallMillis(baseEntity)
-            } else {
-                null
-            }
-            val savedId = myNotesRepository.upsertEvent(
-                baseEntity.copy(scheduledCallEpochMillis = scheduledAt)
-            )
-            val effectiveId = if (existingId > 0L) existingId else savedId
-            if (callReminderEnabled && scheduledAt != null) {
-                amadeusCallScheduler.scheduleEventCall(
-                    baseEntity.copy(id = effectiveId, scheduledCallEpochMillis = scheduledAt),
-                    scheduledAt
-                )
-            } else {
-                amadeusCallScheduler.cancelEventCall(effectiveId)
-            }
+                isCompleted = old?.isCompleted ?: false,
+                callNotified = old?.callNotified == true && (sameTiming || old.isCompleted),
+                scheduledCallEpochMillis = old?.scheduledCallEpochMillis?.takeIf { sameTiming }
+            ))
+        }
+    }
+
+    private val eventMutex = Mutex()
+
+    private fun editEvent(block: suspend () -> Unit) {
+        viewModelScope.launch { eventMutex.withLock { block() } }
+    }
+
+    private fun reportAlarmError(message: String) {
+        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private suspend fun persistEvent(event: AmadeusEventEntity) {
+        val active = event.callReminderEnabled && !event.isCompleted && !event.callNotified
+        val now = System.currentTimeMillis()
+        val at = if (active) {
+            event.scheduledCallEpochMillis?.takeIf { it > now && it < event.eventEpochMillis }
+                ?: AmadeusCallScheduler.computeScheduledCallMillis(event, nowMillis = now)
+        } else null
+        val saved = event.copy(scheduledCallEpochMillis = at)
+        val inserted = myNotesRepository.upsertEvent(saved)
+        val id = event.id.takeIf { it > 0 } ?: inserted
+        if (at != null) {
+            if (amadeusCallScheduler.scheduleEventCall(saved.copy(id = id), at) != null) return
+            myNotesRepository.updateScheduledCall(id, null)
+            reportAlarmError("Impegno salvato. Android non ha programmato la chiamata.")
+        } else if (active) {
+            reportAlarmError("Impegno salvato. Nessun orario disponibile prima dell’impegno.")
+        }
+        if (event.id > 0 && !amadeusCallScheduler.cancelEventCall(id)) {
+            reportAlarmError("Impossibile annullare la chiamata precedente.")
         }
     }
 
     fun toggleAmadeusEventCompleted(id: Long, completed: Boolean) {
-        viewModelScope.launch {
-            myNotesRepository.setEventCompleted(id, completed)
-            if (completed) {
-                amadeusCallScheduler.cancelEventCall(id)
-            }
+        editEvent {
+            val event = myNotesRepository.getEventById(id) ?: return@editEvent
+            persistEvent(event.copy(isCompleted = completed))
         }
     }
 
     fun deleteAmadeusEvent(id: Long) {
-        viewModelScope.launch {
-            amadeusCallScheduler.cancelEventCall(id)
+        editEvent {
+            if (!amadeusCallScheduler.cancelEventCall(id)) {
+                reportAlarmError("Impossibile annullare la chiamata precedente.")
+            }
             myNotesRepository.deleteEvent(id)
         }
     }

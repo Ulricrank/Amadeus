@@ -40,7 +40,9 @@ class AmadeusCallSchedulerTest {
         )
 
         val offsets = (0..30).map { seed ->
-            val callMs = AmadeusCallScheduler.computeScheduledCallMillis(event, random = Random(seed))
+            val callMs = requireNotNull(AmadeusCallScheduler.computeScheduledCallMillis(
+                event, random = Random(seed), nowMillis = workEnd1800
+            ))
             ((callMs - workEnd1800) / 60_000L).toInt()
         }
 
@@ -59,12 +61,13 @@ class AmadeusCallSchedulerTest {
             callReminderEnabled = true
         )
 
-        val scheduledLead = AmadeusCallScheduler.computeScheduledCallMillis(event, nowMillis = now)
+        val scheduledLead = requireNotNull(AmadeusCallScheduler.computeScheduledCallMillis(event, nowMillis = now))
         assertEquals(meeting - 15 * 60_000L, scheduledLead)
 
         val context = mockk<Context>(relaxed = true)
         val settingsRepo = mockk<AudioSettingsRepository>(relaxed = true)
         val scheduler = AmadeusCallScheduler(context, settingsRepo)
+        scheduler.nowProvider = { now }
         scheduler.pendingIntentFactory = { _, _, _, _ -> mockk(relaxed = true) }
 
         val recorded = mutableListOf<Pair<Boolean, Long>>()
@@ -132,5 +135,71 @@ class AmadeusCallSchedulerTest {
         realCallFlow.value = RealCallMonitor.CallState.Idle
         receiver.handleAlarmReceive(context, intent)
         assertTrue("When Idle, Amadeus Calling notification must be surfaced", notifPosted)
+    }
+
+    @Test
+    fun strictDateAndTime() {
+        val date = com.amadeus.kurisu.ui.screens.notes.eventDateFormat
+        val time = com.amadeus.kurisu.ui.screens.notes.eventTimeFormat
+        assertTrue(runCatching { java.time.LocalDate.parse("31/02/2027", date) }.isFailure)
+        assertTrue(runCatching { java.time.LocalTime.parse("24:00", time) }.isFailure)
+        assertEquals(29, java.time.LocalDate.parse("29/02/2028", date).dayOfMonth)
+        assertEquals(9, java.time.LocalTime.parse("9:30", time).hour)
+    }
+
+    @Test
+    fun onlyFutureSlotsStrictlyBeforeEventAreAllowed() {
+        val event = AmadeusEventEntity(title = "Test", eventEpochMillis = 300_000L,
+            callReminderEnabled = true, callWindowStartEpochMillis = 0L)
+        repeat(30) {
+            assertEquals(240_000L, AmadeusCallScheduler.computeScheduledCallMillis(
+                event, Random(it), nowMillis = 180_000L))
+        }
+        assertTrue(AmadeusCallScheduler.computeScheduledCallMillis(event, nowMillis = 240_000L) == null)
+        assertTrue(AmadeusCallScheduler.computeScheduledCallMillis(
+            event.copy(callWindowStartEpochMillis = null), nowMillis = 299_000L) == null)
+    }
+
+    @Test
+    fun failedRegistrationCannotReportSuccess() {
+        val scheduler = AmadeusCallScheduler(mockk(relaxed = true), mockk(relaxed = true))
+        scheduler.nowProvider = { 0L }
+        scheduler.pendingIntentFactory = { _, _, _, _ -> mockk(relaxed = true) }
+        scheduler.exactAlarmCapabilityChecker = { true }
+        val attempts = mutableListOf<Boolean>()
+        scheduler.alarmSetter = { exact, _, _ ->
+            attempts.add(exact)
+            throw SecurityException()
+        }
+        val event = AmadeusEventEntity(title = "Test", eventEpochMillis = 300_000L, callReminderEnabled = true)
+        assertTrue(scheduler.scheduleEventCall(event) == null)
+        assertEquals(listOf(true, false), attempts)
+        assertTrue(scheduler.rescheduleInThreeMinutes(1L, "", "", 180_000L, 0L) == null)
+        assertEquals(2, attempts.size)
+    }
+
+    @Test
+    fun ringtoneSurvivesFailedImport() = kotlinx.coroutines.runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("ringtone").toFile()
+        try {
+            val old = java.io.File(dir, "kurisu_ringtone_old.mp3").apply { writeText("old") }
+            for (bytes in listOf("", "new")) {
+                val result = runCatching {
+                    AmadeusCallScheduler.replaceRingtone(dir, "mp3", { bytes.byteInputStream() }) {
+                        error("DataStore unavailable")
+                    }
+                }
+                assertTrue(result.isFailure)
+                assertEquals("old", old.readText())
+                assertEquals(1, dir.listFiles()!!.size)
+            }
+            val saved = AmadeusCallScheduler.replaceRingtone(dir, "mp3", { "new".byteInputStream() }) {
+                assertTrue(old.exists())
+            }
+            assertEquals("new", saved.readText())
+            assertFalse(old.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }
