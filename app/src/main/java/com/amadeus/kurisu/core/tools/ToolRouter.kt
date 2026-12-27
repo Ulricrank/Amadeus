@@ -312,48 +312,21 @@ class ToolRouter @Inject constructor(
 
     fun formatBatteryPromptSummary(): String? = readBatterySnapshot().formattedItalian()
 
+    internal var scheduleClock: (Boolean, Long, String) -> String? = InternalClock(context)::schedule
+
     private fun executeSetAlarm(call: ToolCall.SetAlarm): ExecutionResult {
-        val intent = intentFactory(AlarmClock.ACTION_SET_ALARM, null).apply {
-            putExtra(AlarmClock.EXTRA_HOUR, call.hour.coerceIn(0, 23))
-            putExtra(AlarmClock.EXTRA_MINUTES, call.minute.coerceIn(0, 59))
-            if (call.label.isNotBlank()) {
-                putExtra(AlarmClock.EXTRA_MESSAGE, call.label)
-            }
-            // EXTRA_SKIP_UI = false ensures ColorOS / Realme UI Clock opens and confirms the alarm
-            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        return try {
-            context.startActivity(intent)
-            val hhmm = "%02d:%02d".format(call.hour.coerceIn(0, 23), call.minute.coerceIn(0, 59))
-            ExecutionResult(call.name, true, "Sveglia $hhmm aperta in Orologio")
-        } catch (_: ActivityNotFoundException) {
-            ExecutionResult(call.name, false, "Nessuna app Orologio disponibile per la sveglia")
-        }
+        val at = InternalClock.nextAlarm(call.hour, call.minute)
+        val error = scheduleClock(false, at, call.label)
+        val hhmm = "%02d:%02d".format(call.hour, call.minute)
+        return ExecutionResult(call.name, error == null, error ?: "Sveglia interna impostata alle $hhmm")
     }
 
     private fun executeSetTimer(call: ToolCall.SetTimer): ExecutionResult {
-        val seconds = call.seconds.coerceAtLeast(1)
-        val intent = intentFactory(AlarmClock.ACTION_SET_TIMER, null).apply {
-            putExtra(AlarmClock.EXTRA_LENGTH, seconds)
-            if (call.label.isNotBlank()) {
-                putExtra(AlarmClock.EXTRA_MESSAGE, call.label)
-            }
-            // EXTRA_SKIP_UI = false ensures ColorOS / Realme UI Clock starts/confirms the timer visibly
-            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        return try {
-            context.startActivity(intent)
-            val label = if (seconds >= 60 && seconds % 60 == 0) {
-                "Timer ${seconds / 60} min avviato"
-            } else {
-                "Timer ${seconds}s avviato"
-            }
-            ExecutionResult(call.name, true, label)
-        } catch (_: ActivityNotFoundException) {
-            ExecutionResult(call.name, false, "Nessuna app Orologio disponibile per il timer")
-        }
+        val seconds = call.seconds
+        if (seconds <= 0) return ExecutionResult(call.name, false, "Durata non valida")
+        val error = scheduleClock(true, System.currentTimeMillis() + seconds * 1000L, call.label)
+        val duration = if (seconds % 60 == 0) "${seconds / 60} min" else "$seconds s"
+        return ExecutionResult(call.name, error == null, error ?: "Timer $duration avviato")
     }
 
     private suspend fun executeAddReminder(call: ToolCall.AddReminder): ExecutionResult {
@@ -410,7 +383,7 @@ class ToolRouter @Inject constructor(
         if ((call.startMillis ?: 0L) <= 0L &&
             resolveCalendarStartMillis(call.datetimeIso, call.date, call.time, zoneId, now) == null
         ) return ExecutionResult(call.name, false, "Data o ora non valida.")
-        val (beginMillis, endMillis) = parseCalendarTimeRangeMillis(call, zoneId, now)
+        val (beginMillis, _) = parseCalendarTimeRangeMillis(call, zoneId, now)
         val cleanTitle = call.title.ifBlank { "Evento Amadeus" }
         val windowStartMillis = if (call.callReminder && call.callWindowStartIso.isNotBlank()) {
             resolveCalendarStartMillis(call.callWindowStartIso, "", "", zoneId, beginMillis)
@@ -461,23 +434,7 @@ class ToolRouter @Inject constructor(
             )
         }
 
-        // Also offer standard OS Calendar draft when not exclusively an internal Amadeus Calling alarm
-        val intent = intentFactory(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI).apply {
-            data = CalendarContract.Events.CONTENT_URI
-            putExtra(CalendarContract.Events.TITLE, cleanTitle)
-            if (call.notes.isNotBlank()) {
-                putExtra(CalendarContract.Events.DESCRIPTION, call.notes)
-            }
-            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, beginMillis)
-            putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMillis)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        return try {
-            context.startActivity(intent)
-            ExecutionResult(call.name, true, "Impegno '$cleanTitle' ($formattedStart) salvato e aperto in Calendario")
-        } catch (_: ActivityNotFoundException) {
-            ExecutionResult(call.name, true, "Impegno '$cleanTitle' ($formattedStart) salvato in I miei impegni")
-        }
+        return ExecutionResult(call.name, true, "Impegno '$cleanTitle' ($formattedStart) salvato nel calendario interno")
     }
 
     private fun executeOpenApp(call: ToolCall.OpenApp): ExecutionResult {

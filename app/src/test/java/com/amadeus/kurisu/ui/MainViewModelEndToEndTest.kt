@@ -542,7 +542,7 @@ class MainViewModelEndToEndTest {
         )
         vm.regenerate(row)
         advanceUntilIdle()
-        verify { llmBackend.generateStreaming(match { it.history.size == 1 }) }
+        verify { llmBackend.generateStreaming(match<LlmTurnInput> { it.history.size == 1 }) }
         coVerify(exactly = 0) { toolRouter.execute(any<ToolCall>(), any<AiEngineMode>()) }
         assertEquals("Nuova risposta.", vm.currentSubtitle.value)
     }

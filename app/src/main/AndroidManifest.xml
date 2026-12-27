@@ -207,6 +207,8 @@
             android:foregroundServiceType="camera" />
 
         <!-- ── Boot Receiver ───────────────────────────────────────────── -->
+        <receiver android:name=".core.tools.ClockReceiver" android:exported="false" />
+
         <receiver
             android:name=".receiver.BootReceiver"
             android:exported="false">

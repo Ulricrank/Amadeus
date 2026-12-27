@@ -372,23 +372,28 @@ class ToolRouterSimulationTest {
             assertTrue(batRes.message.contains("87%"))
             assertEquals(87, batRes.data)
 
-            // 2. set_timer uses EXTRA_LENGTH and EXTRA_SKIP_UI = false
-            val timerRes = router.execute(ToolCall.SetTimer(seconds = 60, label = "Tè"), AiEngineMode.CLOUD_API)
+            val now = System.currentTimeMillis()
+            var deadline = 0L
+            router.scheduleClock = { timer, at, label ->
+                assertTrue(timer)
+                assertEquals("Tè", label)
+                deadline = at
+                null
+            }
+            val timerRes = router.execute(ToolCall.SetTimer(60, "Tè"), AiEngineMode.CLOUD_API)
             assertTrue(timerRes.success)
-            assertTrue(timerRes.message.contains("Timer 1 min"))
-            val timerIntent = recordedIntents.first { it.first == AlarmClock.ACTION_SET_TIMER }.second
-            verify { timerIntent.putExtra(AlarmClock.EXTRA_LENGTH, 60) }
-            verify { timerIntent.putExtra(AlarmClock.EXTRA_SKIP_UI, false) }
+            assertTrue(deadline in (now + 60000L)..(System.currentTimeMillis() + 60000L))
+            router.scheduleClock = { _, _, _ -> "Permesso mancante" }
+            assertFalse(router.execute(ToolCall.SetAlarm(7, 0, "Test"), AiEngineMode.CLOUD_API).success)
+            assertTrue(recordedIntents.none { it.first == AlarmClock.ACTION_SET_TIMER || it.first == AlarmClock.ACTION_SET_ALARM })
 
-            // 3. create_calendar_event passes BEGIN_TIME and END_TIME
             val calRes = router.execute(
                 ToolCall.AddCalendarEvent(title = "SERN Brief", datetimeIso = "2026-12-06T19:25"),
                 AiEngineMode.CLOUD_API
             )
             assertTrue(calRes.success)
-            val calIntent = recordedIntents.first { it.first == Intent.ACTION_INSERT }.second
-            verify { calIntent.putExtra(eq(CalendarContract.EXTRA_EVENT_BEGIN_TIME), any<Long>()) }
-            verify { calIntent.putExtra(eq(CalendarContract.EXTRA_EVENT_END_TIME), any<Long>()) }
+            assertTrue(calRes.message.contains("calendario interno"))
+            assertTrue(recordedIntents.none { it.first == Intent.ACTION_INSERT })
 
             // 4. navigate_maps falls back from Google Maps package to generic/web if ActivityNotFoundException
             var mapsCalls = 0

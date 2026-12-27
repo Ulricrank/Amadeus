@@ -40,6 +40,9 @@ class BootReceiver : BroadcastReceiver() {
             val pendingResult = goAsync()
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 try {
+                    if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+                        com.amadeus.kurisu.core.tools.InternalClock(context).reboot()
+                    }
                     val settings = audioSettingsRepository.getSnapshot()
                     val hasMic = ContextCompat.checkSelfPermission(
                         context,

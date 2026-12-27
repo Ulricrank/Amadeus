@@ -741,6 +741,7 @@ class MainViewModel @Inject constructor(
 
                     // 4. Prepare streaming sentence splitter & background TTS synthesis
                     var executedTool: ToolCall? = null
+                    val waitingSentences = mutableListOf<String>()
                     val spokenAccumulator = StringBuilder()
 
                     val streamBuffer = SentenceStreamBuffer(
@@ -750,7 +751,6 @@ class MainViewModel @Inject constructor(
                         onToolCall = { tool ->
                             if (!textOnly && executedTool == null) {
                                 executedTool = tool
-                                launch { handleToolCallExecution(tool) }
                             }
                         },
                         onStreamingText = { partialText ->
@@ -766,8 +766,9 @@ class MainViewModel @Inject constructor(
                             hasStreamedText = true
                             _currentSubtitle.value = textNow
                             _uiState.value = UiState.Speaking(textNow)
-                            viewModelScope.launch {
-                                ttsEngine.enqueueSentence(sentence, currentTtsEpoch)
+                            if (executedTool != null) waitingSentences.add(sentence)
+                            if (!settingsNow.silentModeEnabled && executedTool == null) {
+                                launch { ttsEngine.enqueueSentence(sentence, currentTtsEpoch) }
                             }
                         }
                     )
@@ -786,12 +787,23 @@ class MainViewModel @Inject constructor(
                     val parsed = streamBuffer.finish()
                     visualStateMachine.onPoseAndMoodParsed(parsed.pose, parsed.mood)
 
-                    var toolMessage: String? = null
-                    if (!textOnly && parsed.toolCall != null && executedTool == null) {
-                        executedTool = parsed.toolCall
-                        toolMessage = handleToolCallExecution(parsed.toolCall).message
+                    if (!textOnly && executedTool == null) executedTool = parsed.toolCall
+                    val execution = executedTool?.let { handleToolCallExecution(it) }
+                    val toolMessage = execution?.message
+                    if (execution?.success == false) {
+                        ttsEngine.stopImmediately()
+                        visualStateMachine.resetToIdle()
+                        _uiState.value = UiState.Idle
+                        _currentSubtitle.value = execution.message
+                        rememberMessage(LlmPromptBuilder.ChatMessage(isUser = false, text = execution.message))
+                        persistAssistantTurn(sessionId, execution.message, parsed.mood, execution.toolName)
+                        turnCompleted = true
+                        return@withTimeout
                     }
 
+                    if (!settingsNow.silentModeEnabled) {
+                        for (sentence in waitingSentences) ttsEngine.enqueueSentence(sentence, currentTtsEpoch)
+                    }
                     if (parsed.spokenText.isNotBlank()) {
                         _currentSubtitle.value = parsed.spokenText
                         if (audioSettings.value.silentModeEnabled) {
