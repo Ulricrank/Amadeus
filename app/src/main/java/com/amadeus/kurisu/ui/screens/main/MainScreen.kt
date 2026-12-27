@@ -107,6 +107,7 @@ fun MainScreen(
     frameCache: KurisuFrameCache? = null,
     onNavigateToPermissions: () -> Unit,
     onNavigateToCall: () -> Unit = {},
+    backup: com.amadeus.kurisu.core.export.PortableBackup,
     onNavigateToMyNotes: (tabIndex: Int, calendarView: Boolean) -> Unit = { _, _ -> },
     onDisconnectSession: () -> Unit = {},
 ) {
@@ -128,6 +129,8 @@ fun MainScreen(
     val activeSession by viewModel.activeSessionId.collectAsStateWithLifecycle()
     val voiceStatus   by viewModel.voiceStatusMessage.collectAsStateWithLifecycle()
 
+    var showBackup by remember { mutableStateOf(false) }
+    if (showBackup) BackupDialog(backup) { showBackup = false }
     var inputText by remember { mutableStateOf("") }
     var sessionToDelete by remember { mutableStateOf<ChatSessionEntity?>(null) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -193,6 +196,9 @@ fun MainScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )
+                    androidx.compose.material3.TextButton(onClick = { showBackup = true }) {
+                        Text("Backup e ripristino", color = TerminalGreen)
+                    }
                     Text(
                         text = "Sessioni cifrate su SQLCipher",
                         color = Color.Gray,

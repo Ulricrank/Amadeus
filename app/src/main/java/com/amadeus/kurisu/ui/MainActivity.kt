@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
     lateinit var spamProvider: dagger.Lazy<SpamBlacklistRepository>
 
     @Inject lateinit var dbProvider: dagger.Lazy<com.amadeus.kurisu.data.database.AmadeusDatabase>
+    @Inject lateinit var backupProvider: dagger.Lazy<com.amadeus.kurisu.core.export.PortableBackup>
     private var ready = false
 
     private val mainViewModel: MainViewModel by viewModels()
@@ -105,6 +106,7 @@ class MainActivity : ComponentActivity() {
                         mainViewModel = mainViewModel,
                         frameCache = kurisuFrameCache,
                         spamRepository = spamProvider.get(),
+                        backup = backupProvider.get(),
                         onExitApp = { finish() }
                     )
                 }
@@ -135,6 +137,7 @@ fun AmadeusNavHost(
     mainViewModel: MainViewModel,
     frameCache: KurisuFrameCache,
     spamRepository: SpamBlacklistRepository,
+    backup: com.amadeus.kurisu.core.export.PortableBackup,
     onExitApp: () -> Unit = {},
 ) {
     val navController = rememberNavController()
@@ -184,6 +187,7 @@ fun AmadeusNavHost(
 
         composable("main") {
             MainScreen(
+                backup = backup,
                 viewModel = mainViewModel,
                 frameCache = frameCache,
                 onNavigateToPermissions = {
