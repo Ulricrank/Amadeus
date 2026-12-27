@@ -34,7 +34,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run Unit Tests and Assemble Debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+        run: ./gradlew testDebugUnitTest assembleDebug assemblePreview --no-daemon
 
       - name: Verify APK and report test results
         run: |
@@ -43,6 +43,11 @@ jobs:
           unzip -p "$apk" AndroidManifest.xml > /dev/null
           signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
           "$signer" verify --print-certs "$apk" | tee "$RUNNER_TEMP/amadeus-cert.txt"
+          preview=app/build/outputs/apk/preview/app-preview.apk
+          unzip -tq "$preview"
+          "$signer" verify --print-certs "$preview"
+          "$(dirname "$signer")/aapt" dump badging "$preview" > "$RUNNER_TEMP/preview.txt"
+          grep "^package: name='com.amadeus.kurisu.online.preview'" "$RUNNER_TEMP/preview.txt"
           grep 'certificate SHA-256 digest' "$RUNNER_TEMP/amadeus-cert.txt" >> "$GITHUB_STEP_SUMMARY"
           python3 - <<'PYTEST'
           import os
@@ -56,6 +61,14 @@ jobs:
           if totals["tests"] <= totals["skipped"] or totals["errors"] or totals["failures"]:
               raise SystemExit("Missing or failed unit tests")
           PYTEST
+
+      - name: Upload isolated preview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: amadeus-prova-apk
+          path: app/build/outputs/apk/preview/app-preview.apk
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4

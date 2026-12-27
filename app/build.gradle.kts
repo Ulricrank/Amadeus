@@ -47,6 +47,12 @@ android {
             isDebuggable = true
             applicationIdSuffix = ".debug"
         }
+        create("preview") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            matchingFallbacks += listOf("debug")
+        }
     }
 
 
