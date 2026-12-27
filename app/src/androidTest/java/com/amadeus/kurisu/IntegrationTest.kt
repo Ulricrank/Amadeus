@@ -42,7 +42,7 @@ class IntegrationTest {
                     var ready = false
                     scenario.onActivity {
                         val content = it.findViewById<ViewGroup>(android.R.id.content)
-                        ready = it.intent.action != android.content.Intent.ACTION_SEND &&
+                        ready = !it.intent.hasExtra(android.content.Intent.EXTRA_STREAM) &&
                             content.childCount > 0 && content.getChildAt(0).isShown
                     }
                     ready

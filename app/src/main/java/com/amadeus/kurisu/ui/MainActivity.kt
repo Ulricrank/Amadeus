@@ -59,11 +59,18 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var dbProvider: dagger.Lazy<com.amadeus.kurisu.data.database.AmadeusDatabase>
     @Inject lateinit var backupProvider: dagger.Lazy<com.amadeus.kurisu.core.export.PortableBackup>
     private var ready = false
+    private var entryHandled = false
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("entry_handled", entryHandled)
+        super.onSaveInstanceState(outState)
+    }
 
     private val mainViewModel: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        entryHandled = savedInstanceState?.getBoolean("entry_handled") == true
 
         lifecycleScope.launch {
             val opened = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -116,6 +123,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        entryHandled = false
         setIntent(intent)
         if (ready) handleIncomingIntent(intent)
     }
@@ -126,6 +134,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (entryHandled) return
+        entryHandled = true
         if (intent?.action == Intent.ACTION_SEND) {
             @Suppress("DEPRECATION")
             val file = runCatching {
@@ -140,9 +150,8 @@ class MainActivity : ComponentActivity() {
                 mainViewModel.selectDocument(file)
                 mainViewModel.triggerQuickTalkEntry()
             }
-            setIntent(Intent(this, MainActivity::class.java))
+            intent.replaceExtras(null as Bundle?)
         } else if (intent?.action == AmadeusQuickTileService.ACTION_QUICK_TALK) {
-            setIntent(Intent(this, MainActivity::class.java))
             mainViewModel.triggerQuickTalkEntry()
         }
     }
