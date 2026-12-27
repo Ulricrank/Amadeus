@@ -125,13 +125,24 @@ fun MainScreen(
     val patience      by viewModel.patience.collectAsStateWithLifecycle()
     val activeVoice   by viewModel.activeVoiceName.collectAsStateWithLifecycle()
     val speakerName   by viewModel.lastSpeakerName.collectAsStateWithLifecycle()
-    val chatSessions  by viewModel.chatSessions.collectAsStateWithLifecycle()
+    var search by remember { mutableStateOf("") }
+    val sessions = remember(search) { viewModel.searchChats(search) }
+    val chatSessions by sessions.collectAsStateWithLifecycle(initialValue = emptyList())
+    var readChat by remember { mutableStateOf(false) }
+    if (readChat) ChatReader(viewModel) { readChat = false }
     val activeSession by viewModel.activeSessionId.collectAsStateWithLifecycle()
     val voiceStatus   by viewModel.voiceStatusMessage.collectAsStateWithLifecycle()
 
     var showBackup by remember { mutableStateOf(false) }
     if (showBackup) BackupDialog(backup) { showBackup = false }
-    var inputText by remember { mutableStateOf("") }
+    var inputText by remember(activeSession) { mutableStateOf("") }
+    val draft by viewModel.draft.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(draft) {
+        draft?.let {
+            inputText = listOf(inputText, it).filter(String::isNotBlank).joinToString("\n")
+            viewModel.consumeDraft()
+        }
+    }
     var sessionToDelete by remember { mutableStateOf<ChatSessionEntity?>(null) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
@@ -256,9 +267,11 @@ fun MainScreen(
                         color = AmadeusGreen.copy(alpha = 0.25f)
                     )
 
+                    OutlinedTextField(search, { search = it }, singleLine = true,
+                        label = { Text("Cerca nelle chat") }, modifier = Modifier.fillMaxWidth())
                     if (chatSessions.isEmpty()) {
                         Text(
-                            text = "Nessuna conversazione salvata. Invia un messaggio a Kurisu per iniziare.",
+                            text = if (search.isNotBlank()) "Nessun risultato" else "Nessuna conversazione salvata. Invia un messaggio a Kurisu per iniziare.",
                             color = Color.Gray,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
@@ -286,6 +299,7 @@ fun MainScreen(
                                         )
                                         .clickable {
                                             viewModel.selectChatSession(session.id)
+                                            readChat = true
                                             coroutineScope.launch { drawerState.close() }
                                         }
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -546,6 +560,9 @@ fun MainScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                QuickAudioChip(label = "CHAT", active = true, onClick = { readChat = true })
+                QuickAudioChip(label = if (audioSettings.reviewSpeech) "RIVEDI E INVIA" else "SOLO AUDIO",
+                    active = !audioSettings.reviewSpeech, onClick = viewModel::toggleReview)
                 if (audioSettings.aiEngineMode == AiEngineMode.CLOUD_API) {
                     QuickAudioChip(
                         label = "CLOUD API",
@@ -635,16 +652,8 @@ fun MainScreen(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.sp,
                     ),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            if (inputText.isNotBlank()) {
-                                viewModel.submitUserMessage(inputText)
-                                inputText = ""
-                            }
-                        }
-                    ),
+                    maxLines = 5,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = AmadeusGreen,
                         unfocusedBorderColor = AmadeusGreen.copy(alpha = 0.45f),

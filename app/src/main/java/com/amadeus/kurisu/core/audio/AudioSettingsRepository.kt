@@ -53,6 +53,7 @@ data class AudioSettingsState(
     val weatherCity: String = "",
     val weatherLatitude: Double? = null,
     val weatherLongitude: Double? = null,
+    val reviewSpeech: Boolean = true,
     val assistantActionsEnabled: Boolean = true,
     val dndAutoDisableOnMorning: Boolean = false,
     val dndAutoEnableOnNight: Boolean = false
@@ -102,6 +103,7 @@ class AudioSettingsRepository @Inject constructor(
         val KEY_WEATHER_CITY = stringPreferencesKey("weather_city")
         val KEY_WEATHER_LATITUDE = doublePreferencesKey("weather_latitude")
         val KEY_WEATHER_LONGITUDE = doublePreferencesKey("weather_longitude")
+        val KEY_REVIEW_SPEECH = booleanPreferencesKey("review_speech")
         val KEY_ASSISTANT_ACTIONS_ENABLED = booleanPreferencesKey("assistant_actions_enabled")
         val KEY_DND_AUTO_DISABLE_MORNING = booleanPreferencesKey("dnd_auto_disable_on_morning")
         val KEY_DND_AUTO_ENABLE_NIGHT = booleanPreferencesKey("dnd_auto_enable_on_night")
@@ -185,6 +187,7 @@ class AudioSettingsRepository @Inject constructor(
             weatherCity = prefs[KEY_WEATHER_CITY].orEmpty(),
             weatherLatitude = prefs[KEY_WEATHER_LATITUDE],
             weatherLongitude = prefs[KEY_WEATHER_LONGITUDE],
+            reviewSpeech = prefs[KEY_REVIEW_SPEECH] ?: true,
             assistantActionsEnabled = prefs[KEY_ASSISTANT_ACTIONS_ENABLED] ?: true,
             dndAutoDisableOnMorning = prefs[KEY_DND_AUTO_DISABLE_MORNING] ?: false,
             dndAutoEnableOnNight = prefs[KEY_DND_AUTO_ENABLE_NIGHT] ?: false
@@ -290,6 +293,10 @@ class AudioSettingsRepository @Inject constructor(
                 prefs.remove(KEY_WEATHER_LONGITUDE)
             }
         }
+    }
+
+    suspend fun setReviewSpeech(enabled: Boolean) {
+        dataStore.edit { it[KEY_REVIEW_SPEECH] = enabled }
     }
 
     suspend fun setAssistantActionsEnabled(enabled: Boolean) {

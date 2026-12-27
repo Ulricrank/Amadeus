@@ -106,7 +106,7 @@ class MainViewModel @Inject constructor(
     companion object {
         private const val TAG = "MainViewModel"
         private const val SESSION_MAIN = "main_session"
-        private const val MAX_HISTORY_TURNS = 12
+        private const val MAX_HISTORY_TURNS = 24
         private const val CONNECT_TRANSITION_MS = 650L
         const val DEFAULT_TURN_WATCHDOG_MS = 45_000L
     }
@@ -229,6 +229,10 @@ class MainViewModel @Inject constructor(
     val noteExportStatusMessage: StateFlow<String?> = _noteExportStatusMessage.asStateFlow()
 
     private val inMemoryHistory = mutableListOf<LlmPromptBuilder.ChatMessage>()
+    private fun rememberMessage(message: LlmPromptBuilder.ChatMessage) {
+        inMemoryHistory.add(message)
+        while (inMemoryHistory.size > MAX_HISTORY_TURNS) inMemoryHistory.removeAt(0)
+    }
     private val turnCounter = AtomicInteger(0)
     private var activeInferenceJob: Job? = null
     private var connectionJob: Job? = null
@@ -333,6 +337,12 @@ class MainViewModel @Inject constructor(
                     }
 
                     is AudioPipelineEvent.TranscriptReady -> {
+                        if (audioSettings.value.reviewSpeech && !_isCallSessionActive.value && !event.fromOpenEars) {
+                            _draft.value = event.text
+                            _uiState.value = UiState.Idle
+                            visualStateMachine.resetToIdle()
+                            return@collect
+                        }
                         val safeSpeaker = EnginePrivacyPolicy.sanitizeSpeakerName(
                             event.speakerName,
                             audioSettings.value.aiEngineMode
@@ -544,10 +554,67 @@ class MainViewModel @Inject constructor(
 
     // ── Full End-to-End Inference + Tool Router + Parallel TTS ────────────────
 
+    private val _draft = MutableStateFlow<String?>(null)
+    val draft = _draft.asStateFlow()
+    fun consumeDraft() { _draft.value = null }
+    fun toggleReview() {
+        viewModelScope.launch { audioSettingsRepository.setReviewSpeech(!audioSettings.value.reviewSpeech) }
+    }
+
+    fun searchChats(query: String) = if (query.isBlank()) chatSessions
+        else chatSessionDao.searchSessions(ChatSessionDao.escapeLikeQuery(query.trim()))
+
+    fun replay(row: ConversationMessage) {
+        if (row.sessionId != activeSessionId.value || _isRealCallIncoming.value ||
+            audioSettings.value.silentModeEnabled || activeInferenceJob?.isActive == true) return
+        ttsEngine.stopImmediately()
+        val epoch = ttsEngine.beginNewSession()
+        viewModelScope.launch { ttsEngine.enqueueSentence(row.content, epoch) }
+    }
+
+    suspend fun editMessage(row: ConversationMessage, text: String): Boolean {
+        val session = row.sessionId
+        if (text.isBlank() || session != activeSessionId.value || activeInferenceJob?.isActive == true) return false
+        if (conversationDao.editText(session, row.id, row.content, text.trim()) != 1) return false
+        val rows = conversationDao.getBySessionOnce(session)
+        val info = chatSessionDao.getById(session)
+        if (info != null) {
+            chatSessionDao.updateSummary(session, info.title, rows.lastOrNull()?.content.orEmpty().take(90), info.updatedAt)
+        }
+        if (session == activeSessionId.value) {
+            inMemoryHistory.clear()
+            inMemoryHistory.addAll(rows.takeLast(MAX_HISTORY_TURNS).map {
+                LlmPromptBuilder.ChatMessage(isUser = it.role == "USER", text = it.content)
+            })
+            _currentSubtitle.value = rows.lastOrNull { it.role == "ASSISTANT" }?.content.orEmpty()
+        }
+        return true
+    }
+
+    suspend fun exportChats(uri: Uri, session: String?): Boolean = withContext(Dispatchers.IO) {
+        val all = chatSessionDao.getAllOnce().filter { session == null || it.id == session }
+        if (all.isEmpty()) return@withContext false
+        val data = all.map {
+            com.amadeus.kurisu.core.export.ChatExportFormatter.ExportSessionPayload(it, conversationDao.getBySessionOnce(it.id))
+        }
+        val formatter = com.amadeus.kurisu.core.export.ChatExportFormatter
+        val json = if (session == null) formatter.formatAllChatsJson(data)
+            else formatter.formatSingleChatJson(data.first().session, data.first().messages)
+        val stream = context.contentResolver.openOutputStream(uri, "wt") ?: return@withContext false
+        stream.bufferedWriter(Charsets.UTF_8).use { it.write(json) }
+        true
+    }
+
+    fun regenerate(row: ConversationMessage) {
+        if (row.sessionId != activeSessionId.value || row.role != "USER" || activeInferenceJob?.isActive == true) return
+        submitUserMessage(row.content, retryOf = row)
+    }
+
     fun submitUserMessage(
         userText: String,
         speakerName: String? = null,
-        fromOpenEars: Boolean = false
+        fromOpenEars: Boolean = false,
+        retryOf: ConversationMessage? = null
     ) {
         val cleanedInput = userText.trim()
         if (cleanedInput.isEmpty()) {
@@ -580,20 +647,30 @@ class MainViewModel @Inject constructor(
                     patienceCounter.processUserMessage(cleanedInput)
                     _patience.value = patienceCounter.getPatience()
 
+                    val retryHistory = retryOf?.let { original ->
+                        check(original.sessionId == sessionId)
+                        val rows = conversationDao.getBySessionOnce(sessionId)
+                        val index = rows.indexOfFirst { it.id == original.id && it.content == original.content }
+                        check(index >= 0) { "Messaggio modificato. Riapri la chat." }
+                        rows.take(index).takeLast(MAX_HISTORY_TURNS).map {
+                            LlmPromptBuilder.ChatMessage(isUser = it.role == "USER", text = it.content)
+                        }
+                    }
+                    val textOnly = retryOf != null || settingsNow.zeroActionSandboxEnabled || !settingsNow.assistantActionsEnabled
                     persistUserTurn(sessionId, cleanedInput)
 
                     // 2. Zero-token local Macro Fast-Path (time, date, calculator, flashlight)
-                    val fastPathMatch = if (settingsNow.macroFastPathEnabled) {
+                    val fastPathMatch = if (settingsNow.macroFastPathEnabled && retryOf == null) {
                         LocalMacroFastPath.tryMatch(
                             userInput = cleanedInput,
-                            zeroActionSandbox = settingsNow.zeroActionSandboxEnabled
+                            zeroActionSandbox = textOnly
                         )
                     } else {
                         null
                     }
 
                     if (fastPathMatch != null) {
-                        inMemoryHistory.add(LlmPromptBuilder.ChatMessage(isUser = true, text = cleanedInput))
+                        rememberMessage(LlmPromptBuilder.ChatMessage(isUser = true, text = cleanedInput))
                         visualStateMachine.onPoseAndMoodParsed(fastPathMatch.pose, fastPathMatch.mood)
 
                         if (fastPathMatch.toolCall != null && !settingsNow.zeroActionSandboxEnabled) {
@@ -609,7 +686,7 @@ class MainViewModel @Inject constructor(
                             ttsEngine.enqueueSentence(fastPathMatch.spokenText, currentTtsEpoch)
                         }
 
-                        inMemoryHistory.add(LlmPromptBuilder.ChatMessage(isUser = false, text = fastPathMatch.spokenText))
+                        rememberMessage(LlmPromptBuilder.ChatMessage(isUser = false, text = fastPathMatch.spokenText))
                         persistAssistantTurn(
                             sessionId = sessionId,
                             spokenText = fastPathMatch.spokenText,
@@ -641,12 +718,12 @@ class MainViewModel @Inject constructor(
                             callModeOverride = callOverride,
                             userName = currentProfile.userName.takeIf { it.isNotBlank() },
                             userBio = currentProfile.userBio.takeIf { it.isNotBlank() },
-                            zeroActionSandbox = settingsNow.zeroActionSandboxEnabled
+                            zeroActionSandbox = textOnly
                         ),
                         activeMode
                     )
                     val systemPrompt = LlmPromptBuilder.buildSystemPrompt(dynamicContext, activeMode)
-                    val historySnapshot = inMemoryHistory.takeLast(MAX_HISTORY_TURNS)
+                    val historySnapshot = retryHistory ?: inMemoryHistory.takeLast(MAX_HISTORY_TURNS)
                     val formattedPrompt = LlmPromptBuilder.formatPrompt(
                         history = historySnapshot,
                         latestUserMessage = cleanedInput,
@@ -660,7 +737,7 @@ class MainViewModel @Inject constructor(
                         formattedPrompt = formattedPrompt
                     )
 
-                    inMemoryHistory.add(LlmPromptBuilder.ChatMessage(isUser = true, text = cleanedInput))
+                    rememberMessage(LlmPromptBuilder.ChatMessage(isUser = true, text = cleanedInput))
 
                     // 4. Prepare streaming sentence splitter & background TTS synthesis
                     var executedTool: ToolCall? = null
@@ -671,9 +748,9 @@ class MainViewModel @Inject constructor(
                             visualStateMachine.onPoseAndMoodParsed(pose, mood)
                         },
                         onToolCall = { tool ->
-                            executedTool = tool
-                            viewModelScope.launch {
-                                handleToolCallExecution(tool)
+                            if (!textOnly && executedTool == null) {
+                                executedTool = tool
+                                launch { handleToolCallExecution(tool) }
                             }
                         },
                         onStreamingText = { partialText ->
@@ -710,7 +787,7 @@ class MainViewModel @Inject constructor(
                     visualStateMachine.onPoseAndMoodParsed(parsed.pose, parsed.mood)
 
                     var toolMessage: String? = null
-                    if (parsed.toolCall != null && executedTool == null) {
+                    if (!textOnly && parsed.toolCall != null && executedTool == null) {
                         executedTool = parsed.toolCall
                         toolMessage = handleToolCallExecution(parsed.toolCall).message
                     }
@@ -739,7 +816,7 @@ class MainViewModel @Inject constructor(
                             inMemoryHistory.removeAt(inMemoryHistory.lastIndex)
                         }
                     } else if (parsed.spokenText.isNotBlank()) {
-                        inMemoryHistory.add(LlmPromptBuilder.ChatMessage(isUser = false, text = parsed.spokenText))
+                        rememberMessage(LlmPromptBuilder.ChatMessage(isUser = false, text = parsed.spokenText))
                         persistAssistantTurn(
                             sessionId = sessionId,
                             spokenText = parsed.spokenText,
@@ -792,7 +869,7 @@ class MainViewModel @Inject constructor(
     }
 
     private suspend fun handleToolCallExecution(tool: ToolCall): ToolRouter.ExecutionResult {
-        if (audioSettings.value.zeroActionSandboxEnabled) {
+        if (audioSettings.value.zeroActionSandboxEnabled || !audioSettings.value.assistantActionsEnabled) {
             Log.i(TAG, "Zero-Action Sandbox active: blocked tool '${tool.name}'")
             return ToolRouter.ExecutionResult(
                 toolName = tool.name,
@@ -802,7 +879,7 @@ class MainViewModel @Inject constructor(
         }
         val mode = audioSettings.value.aiEngineMode
         val result = toolRouter.execute(tool, mode)
-        Log.i(TAG, "Tool executed [${result.toolName}]: success=${result.success}, msg=${result.message}")
+        Log.i(TAG, "Tool executed [${result.toolName}]: success=${result.success}")
         if (result.success && tool is ToolCall.ToggleOpenEars) {
             syncStandbyForegroundService(wakeWord = audioSettings.value.wakeWordEnabled, openEars = tool.state)
         }
@@ -1160,10 +1237,12 @@ class MainViewModel @Inject constructor(
             runCatching {
                 val existingSessions = chatSessionDao.getAllOnce()
                 val targetId = existingSessions.firstOrNull()?.id ?: SESSION_MAIN
+                if (_activeSessionId.value != SESSION_MAIN || turnCounter.get() != 0) return@launch
                 _activeSessionId.value = targetId
                 val rows = conversationDao.getBySessionOnce(targetId)
+                if (_activeSessionId.value != targetId || turnCounter.get() != 0) return@launch
                 inMemoryHistory.clear()
-                rows.takeLast(MAX_HISTORY_TURNS * 2).forEach { msg ->
+                rows.takeLast(MAX_HISTORY_TURNS).forEach { msg ->
                     inMemoryHistory.add(
                         LlmPromptBuilder.ChatMessage(
                             isUser = msg.role.equals("USER", ignoreCase = true),
@@ -1285,14 +1364,17 @@ class MainViewModel @Inject constructor(
         ttsEngine.stopImmediately()
 
         _activeSessionId.value = sessionId
+        inMemoryHistory.clear()
+        _currentSubtitle.value = ""
         visualStateMachine.resetToIdle()
         _uiState.value = UiState.Idle
         _pcmAmplitude.value = 0f
 
         viewModelScope.launch {
             val rows = runCatching { conversationDao.getBySessionOnce(sessionId) }.getOrDefault(emptyList())
+            if (_activeSessionId.value != sessionId) return@launch
             inMemoryHistory.clear()
-            rows.takeLast(MAX_HISTORY_TURNS * 2).forEach { msg ->
+            rows.takeLast(MAX_HISTORY_TURNS).forEach { msg ->
                 inMemoryHistory.add(
                     LlmPromptBuilder.ChatMessage(
                         isUser = msg.role.equals("USER", ignoreCase = true),

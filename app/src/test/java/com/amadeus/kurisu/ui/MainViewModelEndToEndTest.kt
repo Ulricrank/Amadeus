@@ -527,4 +527,35 @@ class MainViewModelEndToEndTest {
         coVerify { myNotesRepository.upsertEvent(match { it.isCompleted && it.callNotified && it.title == "Nuovo" }) }
         verify(exactly = 0) { amadeusCallScheduler.scheduleEventCall(any(), any()) }
     }
+    @Test
+    fun regenerationUsesEarlierContextAndCannotInvokeTools() = runTest(testDispatcher) {
+        val vm = createViewModel()
+        advanceUntilIdle()
+        val id = vm.activeSessionId.value
+        val row = ConversationMessage(id = 2L, sessionId = id, role = "USER", content = "Imposta il timer")
+        coEvery { conversationDao.getBySessionOnce(id) } returns listOf(
+            row.copy(id = 1L, content = "Prima"), row, row.copy(id = 3L, content = "Dopo")
+        )
+        every { llmBackend.generateStreaming(any<LlmTurnInput>()) } returns flowOf(
+            "[POSE:FRONT][MOOD:NEUTRAL] ",
+            """{"tool":"set_timer","seconds":60,"label":"Test"} """, "Nuova risposta."
+        )
+        vm.regenerate(row)
+        advanceUntilIdle()
+        verify { llmBackend.generateStreaming(match { it.history.size == 1 }) }
+        coVerify(exactly = 0) { toolRouter.execute(any<ToolCall>(), any<AiEngineMode>()) }
+        assertEquals("Nuova risposta.", vm.currentSubtitle.value)
+    }
+
+    @Test
+    fun manualDictationWaitsForReview() = runTest(testDispatcher) {
+        val vm = createViewModel()
+        advanceUntilIdle()
+        pipelineEventsFlow.emit(AudioPipelineEvent.TranscriptReady("Controllami", null, false))
+        advanceUntilIdle()
+        assertEquals("Controllami", vm.draft.value)
+        verify(exactly = 0) { llmBackend.generateStreaming(any<LlmTurnInput>()) }
+        vm.consumeDraft()
+        assertTrue(vm.draft.value == null)
+    }
 }

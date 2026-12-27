@@ -10,11 +10,14 @@ interface ConversationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(message: ConversationMessage): Long
 
-    @Query("SELECT * FROM conversation_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC")
+    @Query("SELECT * FROM conversation_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC, id ASC")
     fun getBySession(sessionId: String): Flow<List<ConversationMessage>>
 
-    @Query("SELECT * FROM conversation_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC")
+    @Query("SELECT * FROM conversation_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC, id ASC")
     suspend fun getBySessionOnce(sessionId: String): List<ConversationMessage>
+
+    @Query("UPDATE conversation_messages SET content = :text WHERE sessionId = :session AND id = :id AND content = :previous")
+    suspend fun editText(session: String, id: Long, previous: String, text: String): Int
 
     @Query("DELETE FROM conversation_messages WHERE sessionId = :sessionId")
     suspend fun deleteSession(sessionId: String)
