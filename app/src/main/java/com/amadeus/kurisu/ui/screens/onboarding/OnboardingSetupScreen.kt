@@ -113,7 +113,7 @@ fun OnboardingSetupScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "◈ CONFIGURAZIONE AMADEUS",
                         color = AmadeusGreen,
@@ -137,7 +137,7 @@ fun OnboardingSetupScreen(
                     }
                 ) {
                     Text(
-                        text = "Configura più tardi",
+                        text = "Più tardi",
                         color = WarningAmber,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp
@@ -162,7 +162,7 @@ fun OnboardingSetupScreen(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(key(currentStep) { rememberScrollState() }),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when (currentStep) {
@@ -265,6 +265,7 @@ fun OnboardingSetupScreen(
                                     ) {
                                         Text(
                                             text = preset,
+                                        modifier = Modifier.weight(1f),
                                             color = if (selected) AmadeusGreen else Color.White,
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,

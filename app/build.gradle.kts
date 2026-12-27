@@ -51,7 +51,7 @@ android {
         }
         create("preview") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".preview2"
+            applicationIdSuffix = ".preview3"
             versionNameSuffix = "-preview"
             matchingFallbacks += listOf("debug")
         }
@@ -107,6 +107,8 @@ dependencies {
     // ── Compose BOM (pins all compose artifact versions) ──────────────────
     val composeBom = platform(libs.compose.bom)
     implementation(composeBom)
+    androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.graphics)
     implementation(libs.compose.ui.tooling.preview)

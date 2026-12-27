@@ -49,7 +49,7 @@ jobs:
           "$(dirname "$signer")/aapt" dump badging "$preview" > "$RUNNER_TEMP/preview.txt"
           grep -E "^native-code: 'arm64-v8a'[[:space:]]*$" "$RUNNER_TEMP/preview.txt"
           sha256sum "$preview"
-          grep "^package: name='com.amadeus.kurisu.online.preview2'" "$RUNNER_TEMP/preview.txt"
+          grep "^package: name='com.amadeus.kurisu.online.preview3'" "$RUNNER_TEMP/preview.txt"
           grep 'certificate SHA-256 digest' "$RUNNER_TEMP/amadeus-cert.txt" >> "$GITHUB_STEP_SUMMARY"
           python3 - <<'PYTEST'
           import os
@@ -140,7 +140,7 @@ jobs:
           adb shell input keyevent 82
           adb install -r -t app/build/outputs/apk/preview/app-preview.apk
           adb install -r -t app/build/outputs/apk/androidTest/preview/app-preview-androidTest.apk
-          app=com.amadeus.kurisu.online.preview2
+          app=com.amadeus.kurisu.online.preview3
           adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
           adb shell appops set "$app" SCHEDULE_EXACT_ALARM allow
           adb shell am instrument -w "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/tests.txt"
