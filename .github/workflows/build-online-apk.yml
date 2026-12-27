@@ -47,6 +47,8 @@ jobs:
           unzip -tq "$preview"
           "$signer" verify --print-certs "$preview"
           "$(dirname "$signer")/aapt" dump badging "$preview" > "$RUNNER_TEMP/preview.txt"
+          grep -E "^native-code: 'arm64-v8a'[[:space:]]*$" "$RUNNER_TEMP/preview.txt"
+          sha256sum "$preview"
           grep "^package: name='com.amadeus.kurisu.online.preview2'" "$RUNNER_TEMP/preview.txt"
           grep 'certificate SHA-256 digest' "$RUNNER_TEMP/amadeus-cert.txt" >> "$GITHUB_STEP_SUMMARY"
           python3 - <<'PYTEST'
@@ -116,7 +118,8 @@ jobs:
           set -euo pipefail
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           img='system-images;android-34;google_apis;x86_64'
-          sdkmanager "platform-tools" "emulator" "$img"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager "$img" "platform-tools" "emulator"
           echo no | avdmanager create avd --name test --package "$img" --force
           "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 -camera-back none -camera-front none >"$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
@@ -133,4 +136,4 @@ jobs:
         if: failure()
         run: |
           tail -50 "$RUNNER_TEMP/emulator.log" || true
-          timeout 10 adb logcat -d -b crash || true
+          timeout 10 "$ANDROID_HOME/platform-tools/adb" logcat -d -b crash || true
