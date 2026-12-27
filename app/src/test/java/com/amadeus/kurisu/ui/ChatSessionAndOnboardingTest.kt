@@ -56,10 +56,20 @@ class ChatSessionAndOnboardingTest {
     }
 
     @Test
+    fun migrateOnlyOldPresets() {
+        val models = com.amadeus.kurisu.core.audio.AudioSettingsRepository
+        for (old in listOf(null, "", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-2.0-flash")) {
+            assertEquals("gemini-3.5-flash-lite", models.normalizePreset(old))
+        }
+        assertEquals("gemini-3.8-flash", models.normalizePreset("gemini-3.8-flash"))
+        assertEquals("custom-model", models.normalizePreset("custom-model"))
+    }
+
+    @Test
     fun testDefaultAudioSettingsAndModelFallbackSelection() {
         val defaults = AudioSettingsState()
-        assertEquals("gemini-2.5-flash", defaults.effectiveGeminiPrimaryModel())
-        assertEquals("gemini-2.5-flash-lite", defaults.effectiveGeminiFallbackModel())
+        assertEquals("gemini-3.5-flash-lite", defaults.effectiveGeminiPrimaryModel())
+        assertEquals("gemini-3.5-flash-lite", defaults.effectiveGeminiFallbackModel())
         assertEquals(VoiceEngineChoice.ANDROID_TTS, defaults.voiceEngineChoice)
         assertTrue(defaults.macroFastPathEnabled)
         assertFalse(defaults.zeroActionSandboxEnabled)

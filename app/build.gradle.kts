@@ -8,6 +8,9 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val updateId = providers.gradleProperty("updateId").orElse("com.amadeus.kurisu.online").get()
+require(updateId in setOf("com.amadeus.kurisu.online", "com.amadeus.kurisu.online.debug"))
+
 android {
     namespace = "com.amadeus.kurisu"
     compileSdk = 35
@@ -18,7 +21,7 @@ android {
         applicationId = "com.amadeus.kurisu.online"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
+        versionCode = providers.gradleProperty("updateCode").orElse("1").get().toInt()
         versionName = "0.1-online"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -49,6 +52,12 @@ android {
             isDebuggable = true
             applicationIdSuffix = ".debug"
         }
+        create("update") {
+            isDebuggable = false
+            isMinifyEnabled = false
+            if (updateId.endsWith(".debug")) applicationIdSuffix = ".debug"
+            matchingFallbacks += listOf("release")
+        }
         create("preview") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".preview3"
@@ -57,6 +66,10 @@ android {
         }
     }
 
+
+    if (updateId.endsWith(".debug")) {
+        sourceSets.getByName("update").res.srcDir("src/debug/res")
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

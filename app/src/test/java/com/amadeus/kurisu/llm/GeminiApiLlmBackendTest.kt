@@ -35,8 +35,8 @@ class GeminiApiLlmBackendTest {
         }
         settingsRepo = mockk(relaxed = true) {
             coEvery { getSnapshot() } returns AudioSettingsState(
-                geminiPrimaryModel = "gemini-2.5-flash",
-                geminiFallbackModel = "gemini-2.5-flash-lite"
+                geminiPrimaryModel = "gemini-3.5-flash-lite",
+                geminiFallbackModel = "gemini-3.8-flash"
             )
         }
     }
@@ -101,7 +101,7 @@ class GeminiApiLlmBackendTest {
         val chunks = backend.generateStreaming(input).toList()
 
         assertEquals(listOf("[POSE:FRONT][MOOD:NEUTRAL] Ciao ", "dal laboratorio."), chunks)
-        assertTrue(capturedUrl.contains("/models/gemini-2.5-flash:streamGenerateContent?alt=sse"))
+        assertTrue(capturedUrl.contains("/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse"))
         assertFalse("API key must NEVER be in query URL", capturedUrl.contains("key="))
         assertEquals("TestUnitKey_NonSecret_12345", capturedHeaderKey)
 
@@ -150,8 +150,8 @@ class GeminiApiLlmBackendTest {
         val output = backend.generateStreaming(input).toList().joinToString("")
         assertEquals("[POSE:CROSSED][MOOD:WINK] Riuscita sul fallback.", output)
         assertEquals(2, calledUrls.size)
-        assertTrue(calledUrls[0].contains("gemini-2.5-flash:"))
-        assertTrue(calledUrls[1].contains("gemini-2.5-flash-lite:"))
+        assertTrue(calledUrls[0].contains("gemini-3.5-flash-lite:"))
+        assertTrue(calledUrls[1].contains("gemini-3.8-flash:"))
     }
 
     @Test
@@ -224,7 +224,7 @@ class GeminiApiLlmBackendTest {
         }
 
         val backend = GeminiApiLlmBackend(apiKeyManager, settingsRepo, client)
-        val ping = backend.testConnection(overrideApiKey = "Draft_Key_XYZ", overrideModel = "gemini-2.5-flash")
+        val ping = backend.testConnection(overrideApiKey = "Draft_Key_XYZ", overrideModel = "gemini-3.5-flash-lite")
         assertTrue(ping.isSuccess)
         assertTrue(ping.getOrNull()!!.contains("Connesso ✓"))
 

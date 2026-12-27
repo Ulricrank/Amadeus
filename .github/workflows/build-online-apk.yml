@@ -5,6 +5,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+env:
+  UPDATE_ID: ${{ vars.AMADEUS_APP_ID || 'com.amadeus.kurisu.online' }}
+  VERSION_BASE: ${{ vars.AMADEUS_VERSION_BASE || '1000' }}
+
 jobs:
   build-online-debug-apk:
     runs-on: ubuntu-latest
@@ -34,7 +41,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run Unit Tests and Assemble Debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug assemblePreview --no-daemon
+        run: |
+          [[ "$VERSION_BASE" =~ ^[1-9][0-9]{0,8}$ ]]
+          code=$((VERSION_BASE + GITHUB_RUN_NUMBER))
+          echo "UPDATE_CODE=$code" >> "$GITHUB_ENV"
+          ./gradlew testDebugUnitTest assembleDebug assemblePreview assembleUpdate "-PupdateId=$UPDATE_ID" "-PupdateCode=$code" --no-daemon
 
       - name: Verify APK and report test results
         run: |
@@ -64,21 +75,27 @@ jobs:
               raise SystemExit("Missing or failed unit tests")
           PYTEST
 
-      - name: Upload isolated preview APK
+      - name: Check signing and reject an incorrect certificate with a disposable test key
+        run: |
+          export KEY_ALIAS=androiddebugkey STORE_PASS=android KEY_PASS=android
+          export CERT_SHA256=$(awk '/certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/amadeus-cert.txt")
+          apk=app/build/outputs/apk/update/app-update-unsigned.apk
+          bash scripts/sign-update.sh "$HOME/.android/debug.keystore" "$apk" "$RUNNER_TEMP/test.apk"
+          if CERT_SHA256=$(printf '%064d' 0) bash scripts/sign-update.sh "$HOME/.android/debug.keystore" "$apk" "$RUNNER_TEMP/invalid.apk"; then exit 1; fi
+          test ! -f "$RUNNER_TEMP/invalid.apk"
+
+      - name: Stage unsigned package for signing
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AMADEUS_APP_ID != ''
         uses: actions/upload-artifact@v4
         with:
-          name: amadeus-prova-apk
-          path: app/build/outputs/apk/preview/app-preview.apk
-          retention-days: 14
+          name: unsigned-internal
+          path: app/build/outputs/apk/update/app-update-unsigned.apk
+          retention-days: 1
           if-no-files-found: error
 
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: amadeus-kurisu-online-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
-          if-no-files-found: error
+      - name: Explain pending signing setup
+        if: vars.AMADEUS_APP_ID == ''
+        run: echo "Firma in attesa di configurazione. Nessun APK installabile pubblicato. Vedi docs/FUNZIONI.md." >> "$GITHUB_STEP_SUMMARY"
 
   android-integration:
     runs-on: ubuntu-latest
@@ -152,3 +169,51 @@ jobs:
           tail -50 "$RUNNER_TEMP/emulator.log" || true
           timeout 10 "$ANDROID_HOME/platform-tools/adb" logcat -d -b crash || true
           timeout 10 "$ANDROID_HOME/platform-tools/adb" logcat -d -b events | grep -E 'wm_(resume|pause|create|destroy|finish)|am_anr' | tail -40 || true
+
+  sign-update:
+    needs: [build-online-debug-apk, android-integration]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AMADEUS_APP_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Detect Git object format
+        run: |
+          case ${#GITHUB_SHA} in
+            64) echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV" ;;
+            40) echo "GIT_DEFAULT_HASH=sha1" >> "$GITHUB_ENV" ;;
+            *) exit 1 ;;
+          esac
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-internal
+      - name: Sign only the verified update
+        env:
+          STORE_B64: ${{ secrets.AMADEUS_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.AMADEUS_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.AMADEUS_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AMADEUS_KEY_ALIAS }}
+          CERT_SHA256: ${{ vars.AMADEUS_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$STORE_B64" | base64 --decode > "$key"
+          unset STORE_B64
+          export UPDATE_CODE=$((VERSION_BASE + GITHUB_RUN_NUMBER))
+          bash scripts/sign-update.sh "$key" app-update-unsigned.apk Amadeus.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amadeus-aggiornamento
+          path: Amadeus.apk
+          retention-days: 14
+          if-no-files-found: error

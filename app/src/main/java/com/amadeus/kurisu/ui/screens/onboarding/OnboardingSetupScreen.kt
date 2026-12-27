@@ -233,7 +233,7 @@ fun OnboardingSetupScreen(
                             Spacer(Modifier.height(10.dp))
 
                             Text(
-                                text = "Modello primario (default consigliato: gemini-2.5-flash)",
+                                text = "Modello primario (default consigliato: ${AudioSettingsRepository.DEFAULT_GEMINI_PRIMARY_MODEL})",
                                 color = Color.LightGray,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp

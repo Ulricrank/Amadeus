@@ -116,15 +116,15 @@ class AudioSettingsRepository @Inject constructor(
         const val MIN_REACTION_DELAY_MS = 0L
         const val MAX_REACTION_DELAY_MS = 3_000L
 
-        const val DEFAULT_GEMINI_PRIMARY_MODEL = "gemini-2.5-flash"
-        const val DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-2.5-flash-lite"
+        const val DEFAULT_GEMINI_PRIMARY_MODEL = "gemini-3.5-flash-lite"
+        const val DEFAULT_GEMINI_FALLBACK_MODEL = DEFAULT_GEMINI_PRIMARY_MODEL
+        val PRESET_GEMINI_MODELS = listOf(DEFAULT_GEMINI_PRIMARY_MODEL, "gemini-3.8-flash")
+        private val legacyPresets = setOf("gemini-2.5-flash", "gemini-2.5-flash-lite",
+            "gemini-2.5-pro", "gemini-2.0-flash")
 
-        val PRESET_GEMINI_MODELS = listOf(
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-            "gemini-2.5-pro",
-            "gemini-2.0-flash"
-        )
+        internal fun normalizePreset(value: String?): String =
+            value?.trim()?.takeUnless { it.isEmpty() || it in legacyPresets }
+                ?: DEFAULT_GEMINI_PRIMARY_MODEL
 
         const val DEFAULT_TTS_PITCH = 1.0f
         const val MIN_TTS_PITCH = 0.6f
@@ -169,10 +169,8 @@ class AudioSettingsRepository @Inject constructor(
             voiceProfile = profile,
             customVoiceDir = prefs[KEY_CUSTOM_VOICE_DIR].orEmpty(),
             reactionDelayMs = reactionDelay,
-            geminiPrimaryModel = prefs[KEY_GEMINI_PRIMARY_MODEL]
-                ?.takeIf { it.isNotBlank() } ?: DEFAULT_GEMINI_PRIMARY_MODEL,
-            geminiFallbackModel = prefs[KEY_GEMINI_FALLBACK_MODEL]
-                ?.takeIf { it.isNotBlank() } ?: DEFAULT_GEMINI_FALLBACK_MODEL,
+            geminiPrimaryModel = normalizePreset(prefs[KEY_GEMINI_PRIMARY_MODEL]),
+            geminiFallbackModel = normalizePreset(prefs[KEY_GEMINI_FALLBACK_MODEL]),
             geminiCustomModel = prefs[KEY_GEMINI_CUSTOM_MODEL].orEmpty(),
             voiceEngineChoice = voiceChoice,
             activeOnnxVoiceId = prefs[KEY_ACTIVE_ONNX_VOICE_ID].orEmpty(),
@@ -237,8 +235,8 @@ class AudioSettingsRepository @Inject constructor(
         customModel: String = ""
     ) {
         dataStore.edit { prefs ->
-            prefs[KEY_GEMINI_PRIMARY_MODEL] = primary.trim().ifBlank { DEFAULT_GEMINI_PRIMARY_MODEL }
-            prefs[KEY_GEMINI_FALLBACK_MODEL] = fallback.trim().ifBlank { DEFAULT_GEMINI_FALLBACK_MODEL }
+            prefs[KEY_GEMINI_PRIMARY_MODEL] = normalizePreset(primary)
+            prefs[KEY_GEMINI_FALLBACK_MODEL] = normalizePreset(fallback)
             prefs[KEY_GEMINI_CUSTOM_MODEL] = customModel.trim()
         }
     }

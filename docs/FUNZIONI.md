@@ -4,7 +4,21 @@ Il ramo Android online usa Gemini, il riconoscimento vocale Android e il motore 
 
 ## Dati e aggiornamenti
 
-La variante **Amadeus Prova 3** (com.amadeus.kurisu.online.preview3) ha un archivio separato e può coesistere con com.amadeus.kurisu.online.debug. Usarla con dati di prova. Non eredita i dati dalla versione precedente. Le firme di build successive possono cambiare anche per questa variante.
+La vecchia Prova 3 usa com.amadeus.kurisu.online.preview3 e una firma temporanea. Mantenerla installata finché i dati necessari non sono stati salvati. Le build di prova restano interne ai test. L'unico artefatto installabile previsto è **amadeus-aggiornamento** con Amadeus.apk.
+
+### Configurazione iniziale della firma
+
+1. Recuperare l'APK originale e il keystore che lo ha firmato. Conservare il keystore e le credenziali in un backup privato indipendente dal progetto. Evitare allegati in chat, log e commit. Con gli Android SDK Build Tools leggere pacchetto e versionCode con `aapt dump badging originale.apk` e impronta SHA-256 con `apksigner verify --print-certs originale.apk`. Un APK da solo non consente di firmare un aggiornamento.
+2. Verificare anche la compatibilità dello schema dati, del nome del database e degli alias Android Keystore con l'app installata. Provare la migrazione su dati di test prima di usare dati reali.
+3. Nelle impostazioni GitHub del repository, in Secrets and variables → Actions, inserire come Secrets AMADEUS_KEYSTORE_BASE64 (file codificato in Base64), AMADEUS_STORE_PASSWORD, AMADEUS_KEY_PASSWORD e AMADEUS_KEY_ALIAS. Limitare l'accesso in scrittura ai workflow a persone fidate.
+4. In Variables impostare AMADEUS_CERT_SHA256 (64 cifre esadecimali senza separatori, lette dal certificato dell'APK originale) e AMADEUS_VERSION_BASE (valore positivo fino a 9 cifre, almeno pari al versionCode installato, predefinito 1000). Il workflow aggiunge il numero progressivo della compilazione. Non abbassare la base. Impostare per ultima AMADEUS_APP_ID, identica al pacchetto verificato. Sono gestiti com.amadeus.kurisu.online e com.amadeus.kurisu.online.debug. Per altri ID adeguare prima anche le scorciatoie.
+5. Avviare il workflow su main. La firma parte dopo entrambi i job di test. Non installare unsigned-internal. Se Android non propone Aggiorna, interrompere e controllare identità e firma. In assenza della chiave originale serve una migrazione concordata. Non disinstallare per aggirare un errore di firma.
+
+### Riferimenti Antigravity da confrontare
+
+- Dashboard con avatar centrale, diagnostica, chat, chiamata, selezione audio, allegati e microfono.
+- Menu Note e routine in due colonne, cronologia con ricerca, trascrizione, esportazione JSON, rinomina ed eliminazione.
+- Impostazioni con aggiornamento della lista modelli. Per ora l’elenco è statico. Il modello predefinito è gemini-3.5-flash-lite. Il secondo tentativo per 429/503 richiede un modello di riserva diverso. I valori personalizzati hanno priorità.
 
 - Lo schema Room resta alla versione 5. Nel repository non è stato trovato uno schema 6 con cui verificare la compatibilità. Prima di introdurre un'altra versione recuperare lo schema originario e provare la migrazione su copie con dati sintetici. Non usare migrazioni distruttive.
 - Se la chiave manca con un database presente o la decifratura fallisce, l'app interrompe l'apertura. Sbloccare il telefono e riprovare. Non cancellare i dati, non disinstallare e non rigenerare la chiave.

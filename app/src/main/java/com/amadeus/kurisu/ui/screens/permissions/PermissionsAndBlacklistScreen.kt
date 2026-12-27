@@ -560,7 +560,7 @@ private fun GeminiSettingsSection(viewModel: MainViewModel) {
             }
 
             Text(
-                text = "Modello primario (default: gemini-2.5-flash):",
+                text = "Modello primario (default: ${AudioSettingsRepository.DEFAULT_GEMINI_PRIMARY_MODEL}):",
                 color = Color.LightGray,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp
@@ -603,7 +603,7 @@ private fun GeminiSettingsSection(viewModel: MainViewModel) {
             }
 
             Text(
-                text = "Modello fallback automatico su HTTP 429/503:",
+                text = "Modello di riserva per HTTP 429/503. Se coincide con il principale, il secondo tentativo è disattivato.",
                 color = Color.LightGray,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp
@@ -613,7 +613,7 @@ private fun GeminiSettingsSection(viewModel: MainViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf("gemini-2.5-flash-lite", "gemini-2.0-flash").forEach { fb ->
+                AudioSettingsRepository.PRESET_GEMINI_MODELS.forEach { fb ->
                     FilterChip(
                         selected = fallbackModel == fb,
                         onClick = {
@@ -630,7 +630,7 @@ private fun GeminiSettingsSection(viewModel: MainViewModel) {
                 value = customModel,
                 onValueChange = { customModel = it },
                 label = { Text("Modello personalizzato (opzionale)", color = AmadeusGreen, fontSize = 11.sp) },
-                placeholder = { Text("es. gemini-2.5-pro", fontSize = 11.sp) },
+                placeholder = { Text("ID del modello Gemini", fontSize = 11.sp) },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
