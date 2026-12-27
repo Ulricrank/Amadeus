@@ -151,3 +151,4 @@ jobs:
         run: |
           tail -50 "$RUNNER_TEMP/emulator.log" || true
           timeout 10 "$ANDROID_HOME/platform-tools/adb" logcat -d -b crash || true
+          timeout 10 "$ANDROID_HOME/platform-tools/adb" logcat -d -b events | grep -E 'wm_(resume|pause|create|destroy|finish)|am_anr' | tail -40 || true
