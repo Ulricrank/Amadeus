@@ -136,7 +136,7 @@ fun MainScreen(
     var showRoutine by remember { mutableStateOf(false) }
     RoutineDialogs(viewModel, showRoutine) { showRoutine = false }
     var showClock by remember { mutableStateOf(false) }
-    if (showClock) ClockDialog { showClock = false }
+    if (showClock) ClockDialog(viewModel) { showClock = false }
     var showBackup by remember { mutableStateOf(false) }
     if (showBackup) BackupDialog(backup) { showBackup = false }
     var inputText by remember(activeSession) { mutableStateOf("") }
@@ -564,10 +564,6 @@ fun MainScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                DocumentAction(viewModel)
-                ContactsAction()
-                QuickAudioChip(label = "ROUTINE", active = true, onClick = { showRoutine = true })
-                QuickAudioChip(label = "SVEGLIE E TIMER", active = true, onClick = { showClock = true })
                 QuickAudioChip(label = "CHAT", active = true, onClick = { readChat = true })
                 QuickAudioChip(label = if (audioSettings.reviewSpeech) "RIVEDI E INVIA" else "SOLO AUDIO",
                     active = !audioSettings.reviewSpeech, onClick = viewModel::toggleReview)
@@ -625,6 +621,10 @@ fun MainScreen(
                         onClick = { viewModel.cycleVoiceProfile() },
                     )
                 }
+                DocumentAction(viewModel)
+                ContactsAction()
+                QuickAudioChip(label = "ROUTINE", active = true, onClick = { showRoutine = true })
+                QuickAudioChip(label = "SVEGLIE E TIMER", active = true, onClick = { showClock = true })
             }
 
             // Telemetry bar

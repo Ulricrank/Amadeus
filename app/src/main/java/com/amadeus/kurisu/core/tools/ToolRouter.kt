@@ -330,13 +330,13 @@ class ToolRouter @Inject constructor(
     }
 
     private suspend fun executeAddReminder(call: ToolCall.AddReminder): ExecutionResult {
-        documentDao.insertChunk(
-            DocumentChunk(
-                sourceFile = "reminder:${call.datetimeIso}",
-                chunkText = "Promemoria (${call.datetimeIso}): ${call.text}"
-            )
-        )
-        return ExecutionResult(call.name, true, "Promemoria salvato: '${call.text}'")
+        val now = System.currentTimeMillis()
+        val at = resolveCalendarStartMillis(call.datetimeIso, "", "", ZoneId.systemDefault(), now)
+            ?: return ExecutionResult(call.name, false, "Specifica data e ora del promemoria.")
+        if (at <= now) return ExecutionResult(call.name, false, "Scegli un orario futuro.")
+        val error = scheduleClock(false, at, call.text)
+        if (error != null) return ExecutionResult(call.name, false, error)
+        return ExecutionResult(call.name, true, "Promemoria programmato in Sveglie e timer.")
     }
 
     private suspend fun executeAddNoteOrList(call: ToolCall.AddNoteOrList): ExecutionResult {

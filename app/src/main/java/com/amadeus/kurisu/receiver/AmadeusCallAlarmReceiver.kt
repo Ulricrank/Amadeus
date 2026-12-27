@@ -77,7 +77,7 @@ class AmadeusCallAlarmReceiver : BroadcastReceiver() {
 
         if (isRealCallBusy) {
             runCatching {
-                Log.i(TAG, "Real phone call active ($currentRealState); deferring Amadeus call '$title' by 3 minutes.")
+                Log.i(TAG, "Telefono occupato, verifica rinvio promemoria.")
             }
             val nextMillis = callScheduler.rescheduleInThreeMinutes(
                 eventId = eventId,
@@ -170,6 +170,9 @@ class AmadeusCallAlarmReceiver : BroadcastReceiver() {
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setOngoing(true)
             .setAutoCancel(true)
+            .setContentIntent(fullScreenPi)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setTimeoutAfter((eventEpochMillis - nowProvider()).coerceIn(1000L, 120_000L))
             .setFullScreenIntent(fullScreenPi, true)
             .build()
 

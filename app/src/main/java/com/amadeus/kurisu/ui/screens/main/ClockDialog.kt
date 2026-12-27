@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun ClockDialog(close: () -> Unit) {
+internal fun ClockDialog(vm: MainViewModel, close: () -> Unit) {
     val context = LocalContext.current
     val clock = remember { InternalClock(context.applicationContext) }
     val scope = rememberCoroutineScope()
@@ -25,6 +25,9 @@ internal fun ClockDialog(close: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var timer by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    val importAudio = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) scope.launch { status = vm.importRingtone(uri) } }
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -75,6 +78,22 @@ internal fun ClockDialog(close: () -> Unit) {
                     runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                         Uri.parse("package:" + context.packageName))) }
                 }) { Text("Permesso sveglie esatte") }
+                HorizontalDivider()
+                Text("Amadeus Calling")
+                TextButton(onClick = { importAudio.launch(arrayOf("audio/*")) }) { Text("Scegli suoneria") }
+                if (Build.VERSION.SDK_INT >= 34) TextButton(onClick = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                        Uri.parse("package:" + context.packageName))) }
+                        .onFailure { status = "Impostazione non disponibile." }
+                }) { Text("Accesso a schermo intero") }
+                TextButton(onClick = {
+                    val nm = context.getSystemService(android.app.NotificationManager::class.java)
+                    status = when {
+                        nm?.areNotificationsEnabled() != true -> "Abilita le notifiche."
+                        Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent() -> "Abilita l’accesso a schermo intero."
+                        else -> vm.testIncomingCall()
+                    }
+                }) { Text("Prova chiamata fra 5 secondi") }
                 entries.forEach { item ->
                     TextButton(onClick = {
                         scope.launch {

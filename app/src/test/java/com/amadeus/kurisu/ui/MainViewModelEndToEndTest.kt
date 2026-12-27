@@ -559,4 +559,30 @@ class MainViewModelEndToEndTest {
         vm.consumeDraft()
         assertTrue(vm.draft.value == null)
     }
+    @Test
+    fun agendaQueriesNeverReachCloudOrConversationHistory() = runTest(testDispatcher) {
+        val vm = createViewModel()
+        advanceUntilIdle()
+        vm.submitUserMessage("Cosa devo ancora comprare?")
+        advanceUntilIdle()
+        assertTrue(vm.currentSubtitle.value.contains("preso tutto"))
+        verify(exactly = 0) { llmBackend.generateStreaming(any<LlmTurnInput>()) }
+        coVerify(exactly = 0) { conversationDao.insert(any()) }
+    }
+
+    @Test
+    fun failedCommandCannotSpeakPredictedSuccess() = runTest(testDispatcher) {
+        coEvery { toolRouter.execute(any<ToolCall>(), any<AiEngineMode>()) } returns
+            ToolRouter.ExecutionResult("set_timer", false, "Permesso assente")
+        every { llmBackend.generateStreaming(any<LlmTurnInput>()) } returns flowOf(
+            "[POSE:FRONT][MOOD:NEUTRAL] ",
+            """{"tool":"set_timer","seconds":60,"label":"Tè"} """, "Timer avviato."
+        )
+        val vm = createViewModel()
+        advanceUntilIdle()
+        vm.submitUserMessage("Imposta un timer per il tè")
+        advanceUntilIdle()
+        assertEquals("Permesso assente", vm.currentSubtitle.value)
+        coVerify(exactly = 0) { ttsEngine.enqueueSentence("Timer avviato.", any()) }
+    }
 }

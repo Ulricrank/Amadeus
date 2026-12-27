@@ -263,7 +263,13 @@ class ToolRouterSimulationTest {
         assertTrue(calcResult.success)
         assertTrue(calcResult.message.contains("8"))
 
-        val reminderResult = router.execute(ToolCall.AddReminder("Dr Pepper", "2026-12-06T10:00:00"), AiEngineMode.CLOUD_API)
+        router.scheduleClock = { timer, at, label ->
+            assertFalse(timer)
+            assertTrue(at > System.currentTimeMillis())
+            assertEquals("Dr Pepper", label)
+            null
+        }
+        val reminderResult = router.execute(ToolCall.AddReminder("Dr Pepper", java.time.Instant.now().plusSeconds(3600).toString()), AiEngineMode.CLOUD_API)
         assertTrue(reminderResult.success)
     }
 

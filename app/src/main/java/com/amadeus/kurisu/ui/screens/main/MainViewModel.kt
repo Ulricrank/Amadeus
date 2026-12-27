@@ -620,6 +620,17 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    suspend fun importRingtone(uri: Uri): String =
+        amadeusCallScheduler.importCustomRingtone(uri).fold(
+            onSuccess = { "Suoneria importata: " + it.second },
+            onFailure = { "Importazione non riuscita. Suoneria precedente conservata." }
+        )
+
+    fun testIncomingCall(): String =
+        if (amadeusCallScheduler.scheduleTestCallInFiveSeconds() != null)
+            "Prova programmata fra circa cinque secondi. Blocca lo schermo."
+        else "Prova non programmata."
+
     fun saveRoutineOptions(city: String, morning: Boolean, night: Boolean) {
         viewModelScope.launch {
             if (city.trim() != audioSettings.value.weatherCity) {
