@@ -78,10 +78,14 @@ jobs:
       - name: Check signing and reject an incorrect certificate with a disposable test key
         run: |
           export KEY_ALIAS=androiddebugkey STORE_PASS=android KEY_PASS=android
-          export CERT_SHA256=$(awk '/certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/amadeus-cert.txt")
+          testkey="$RUNNER_TEMP/temporary-signing-test.p12"
+          trap 'rm -f "$testkey"' EXIT
+          keytool -genkeypair -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 2 -dname "CN=CI Test Only" -keystore "$testkey" -storepass:env STORE_PASS -storetype PKCS12
+          keytool -exportcert -alias "$KEY_ALIAS" -keystore "$testkey" -storepass:env STORE_PASS > "$RUNNER_TEMP/test.der"
+          export CERT_SHA256=$(sha256sum "$RUNNER_TEMP/test.der" | cut -d' ' -f1)
           apk=app/build/outputs/apk/update/app-update-unsigned.apk
-          bash scripts/sign-update.sh "$HOME/.android/debug.keystore" "$apk" "$RUNNER_TEMP/test.apk"
-          if CERT_SHA256=$(printf '%064d' 0) bash scripts/sign-update.sh "$HOME/.android/debug.keystore" "$apk" "$RUNNER_TEMP/invalid.apk"; then exit 1; fi
+          bash scripts/sign-update.sh "$testkey" "$apk" "$RUNNER_TEMP/test.apk"
+          if CERT_SHA256=$(printf '%064d' 0) bash scripts/sign-update.sh "$testkey" "$apk" "$RUNNER_TEMP/invalid.apk"; then exit 1; fi
           test ! -f "$RUNNER_TEMP/invalid.apk"
 
       - name: Stage unsigned package for signing
