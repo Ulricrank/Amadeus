@@ -135,7 +135,16 @@ class IncomingAmadeusCallActivity : ComponentActivity() {
             runCatching { AssetImporter.importAll(applicationContext) }
             runCatching { ttsEngine.initialize() }
         }
+        val remaining = eventEpoch - System.currentTimeMillis()
+        if (remaining <= 0L) {
+            finish()
+            return
+        }
         startRingtone()
+        lifecycleScope.launch {
+            kotlinx.coroutines.delay(minOf(remaining, 120_000L))
+            if (!answeredState.value && !isFinishing) declineCall()
+        }
 
         lifecycleScope.launch {
             ttsEngine.pcmAmplitude.collect { amp ->
@@ -322,6 +331,8 @@ class IncomingAmadeusCallActivity : ComponentActivity() {
         }
     }
 
+    private var stopped = false
+
     private fun startRingtone() {
         lifecycleScope.launch(Dispatchers.IO) {
             val settings = runCatching { audioSettingsRepository.getSnapshot() }.getOrNull()
@@ -337,8 +348,10 @@ class IncomingAmadeusCallActivity : ComponentActivity() {
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             } ?: return@launch
 
-            runCatching {
-                val player = MediaPlayer().apply {
+            val player = MediaPlayer()
+            var retained = false
+            try {
+                player.apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
@@ -348,20 +361,27 @@ class IncomingAmadeusCallActivity : ComponentActivity() {
                     setDataSource(applicationContext, targetUri)
                     isLooping = true
                     prepare()
-                    start()
                 }
-                ringtonePlayer = player
+                kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+                    if (!stopped && !isFinishing && !isDestroyed) {
+                        player.start()
+                        ringtonePlayer = player
+                        retained = true
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep the visual alert available if the audio cannot play.
+            } finally {
+                if (!retained) player.release()
             }
         }
     }
 
     private fun stopRingtoneAndDismissNotification() {
-        runCatching {
-            ringtonePlayer?.let { p ->
-                if (p.isPlaying) p.stop()
-                p.release()
-            }
-        }
+        stopped = true
+        ringtonePlayer?.release()
         ringtonePlayer = null
 
         if (notificationId >= 0) {
@@ -370,15 +390,17 @@ class IncomingAmadeusCallActivity : ComponentActivity() {
         }
     }
 
-    private fun markEventNotifiedIfNeeded() {
+    private fun markEventNotifiedIfNeeded(): kotlinx.coroutines.Job? {
         if (eventId > 0L) {
-            lifecycleScope.launch(Dispatchers.IO) {
+            return lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { myNotesRepository.markCallNotified(eventId, true) }
             }
         }
+        return null
     }
 
     private fun answerCall(title: String, notes: String, formattedTime: String) {
+        if (isFinishing || stopped) return
         stopRingtoneAndDismissNotification()
         markEventNotifiedIfNeeded()
         runCatching {
@@ -401,9 +423,12 @@ class IncomingAmadeusCallActivity : ComponentActivity() {
     }
 
     private fun declineCall() {
+        if (isFinishing || stopped) return
         stopRingtoneAndDismissNotification()
-        markEventNotifiedIfNeeded()
-        finish()
+        lifecycleScope.launch {
+            markEventNotifiedIfNeeded()?.join()
+            finish()
+        }
     }
 
     private fun endAnsweredCall() {

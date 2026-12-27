@@ -54,17 +54,38 @@ class AmadeusCallAlarmReceiver : BroadcastReceiver() {
         }
 
     override fun onReceive(context: Context, intent: Intent) {
-        handleAlarmReceive(context, intent)
+        if (intent.action != AmadeusCallScheduler.ACTION_AMADEUS_CALL_ALARM) return
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                handleAlarmReceive(context, intent)
+            } catch (failure: Exception) {
+                Log.e(TAG, "Promemoria non disponibile", failure)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
-    internal fun handleAlarmReceive(context: Context, intent: Intent) {
+    internal suspend fun handleAlarmReceive(context: Context, intent: Intent) {
         if (intent.action != AmadeusCallScheduler.ACTION_AMADEUS_CALL_ALARM) return
 
         val eventId = intent.getLongExtra(AmadeusCallScheduler.EXTRA_EVENT_ID, -1L)
-        val title = intent.getStringExtra(AmadeusCallScheduler.EXTRA_EVENT_TITLE)
+        val current = if (eventId > 0) {
+            val event = myNotesRepository.getEventById(eventId) ?: return
+            val scheduled = event.scheduledCallEpochMillis ?: return
+            if (event.isCompleted || event.callNotified || !event.callReminderEnabled ||
+                scheduled > nowProvider() || event.eventEpochMillis !=
+                    intent.getLongExtra(AmadeusCallScheduler.EXTRA_EVENT_EPOCH_MILLIS, -1L)) return
+            event
+        } else {
+            if (eventId != AmadeusCallScheduler.TEST_SIMULATED_EVENT_ID) return
+            null
+        }
+        val title = current?.title ?: intent.getStringExtra(AmadeusCallScheduler.EXTRA_EVENT_TITLE)
             ?.takeIf { it.isNotBlank() }
             ?: "Impegno Amadeus"
-        val notes = intent.getStringExtra(AmadeusCallScheduler.EXTRA_EVENT_NOTES).orEmpty()
+        val notes = current?.notes ?: intent.getStringExtra(AmadeusCallScheduler.EXTRA_EVENT_NOTES).orEmpty()
         val eventEpochMillis = intent.getLongExtra(
             AmadeusCallScheduler.EXTRA_EVENT_EPOCH_MILLIS,
             nowProvider()
@@ -86,15 +107,8 @@ class AmadeusCallAlarmReceiver : BroadcastReceiver() {
                 eventEpochMillis = eventEpochMillis,
                 nowMillis = nowProvider()
             )
-            if (eventId > 0L) {
-                val pending = goAsync()
-                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                    try {
-                        myNotesRepository.updateScheduledCall(eventId, nextMillis)
-                    } finally {
-                        pending.finish()
-                    }
-                }
+            if (current != null) {
+                myNotesRepository.updateScheduledCall(eventId, nextMillis)
             }
             return
         }

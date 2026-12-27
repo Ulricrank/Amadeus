@@ -33,7 +33,15 @@ class IntegrationTest {
     @Test fun startupAndRecreation() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             repeat(2) { pass ->
-                if (pass > 0) scenario.recreate()
+                if (pass > 0) {
+                    scenario.onActivity { activity ->
+                        activity.startActivity(android.content.Intent(activity, MainActivity::class.java)
+                            .setAction(android.content.Intent.ACTION_SEND)
+                            .putExtra(android.content.Intent.EXTRA_STREAM, android.os.Bundle()))
+                    }
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                    scenario.recreate()
+                }
                 eventually {
                     var ready = false
                     scenario.onActivity {

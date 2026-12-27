@@ -88,11 +88,11 @@ class AmadeusCallSchedulerTest {
     }
 
     @Test
-    fun testAlarmReceiverNeverInterruptsRealCallAndDefersBy3Minutes() {
+    fun testAlarmReceiverNeverInterruptsRealCallAndDefersBy3Minutes() = kotlinx.coroutines.runBlocking {
         val context = mockk<Context>(relaxed = true)
         val intent = mockk<Intent>(relaxed = true) {
             every { action } returns AmadeusCallScheduler.ACTION_AMADEUS_CALL_ALARM
-            every { getLongExtra(AmadeusCallScheduler.EXTRA_EVENT_ID, -1L) } returns -1L
+            every { getLongExtra(AmadeusCallScheduler.EXTRA_EVENT_ID, -1L) } returns AmadeusCallScheduler.TEST_SIMULATED_EVENT_ID
             every { getStringExtra(AmadeusCallScheduler.EXTRA_EVENT_TITLE) } returns "Dentista"
             every { getStringExtra(AmadeusCallScheduler.EXTRA_EVENT_NOTES) } returns "Via Torino 12"
             every { getLongExtra(AmadeusCallScheduler.EXTRA_EVENT_EPOCH_MILLIS, any()) } returns 1_765_003_600_000L
@@ -120,7 +120,7 @@ class AmadeusCallSchedulerTest {
         receiver.handleAlarmReceive(context, intent)
         assertFalse("Must NOT interrupt an Active real call", notifPosted)
         verify(exactly = 1) {
-            scheduler.rescheduleInThreeMinutes(-1L, "Dentista", "Via Torino 12", 1_765_003_600_000L, 1_765_000_000_000L)
+            scheduler.rescheduleInThreeMinutes(AmadeusCallScheduler.TEST_SIMULATED_EVENT_ID, "Dentista", "Via Torino 12", 1_765_003_600_000L, 1_765_000_000_000L)
         }
 
         // 2. Real call Ringing -> also must defer +3 min
@@ -128,13 +128,43 @@ class AmadeusCallSchedulerTest {
         receiver.handleAlarmReceive(context, intent)
         assertFalse("Must NOT interrupt a Ringing real call", notifPosted)
         verify(exactly = 2) {
-            scheduler.rescheduleInThreeMinutes(-1L, "Dentista", "Via Torino 12", 1_765_003_600_000L, 1_765_000_000_000L)
+            scheduler.rescheduleInThreeMinutes(AmadeusCallScheduler.TEST_SIMULATED_EVENT_ID, "Dentista", "Via Torino 12", 1_765_003_600_000L, 1_765_000_000_000L)
         }
 
         // 3. Real call Idle -> posts FullScreenIntent notification cleanly
         realCallFlow.value = RealCallMonitor.CallState.Idle
         receiver.handleAlarmReceive(context, intent)
         assertTrue("When Idle, Amadeus Calling notification must be surfaced", notifPosted)
+    }
+
+    @Test
+    fun staleRemindersAreSuppressed() = kotlinx.coroutines.runBlocking {
+        val ctx = mockk<Context>(relaxed = true)
+        val intent = mockk<Intent>(relaxed = true) {
+            every { action } returns AmadeusCallScheduler.ACTION_AMADEUS_CALL_ALARM
+            every { getLongExtra(AmadeusCallScheduler.EXTRA_EVENT_ID, any()) } returns 1L
+            every { getLongExtra(AmadeusCallScheduler.EXTRA_EVENT_EPOCH_MILLIS, any()) } returns 2000L
+        }
+        val repo = mockk<MyNotesRepository>()
+        val monitor = mockk<RealCallMonitor> {
+            every { callState } returns MutableStateFlow<RealCallMonitor.CallState>(RealCallMonitor.CallState.Idle)
+        }
+        val posts = mutableListOf<String>()
+        val receiver = AmadeusCallAlarmReceiver().apply {
+            nowProvider = { 1000L }
+            myNotesRepository = repo
+            realCallMonitor = monitor
+            notificationPoster = { _, _, _, title, _, _ -> posts.add(title) }
+        }
+        val event = AmadeusEventEntity(id = 1, title = "Revised", eventEpochMillis = 2000,
+            callReminderEnabled = true, scheduledCallEpochMillis = 999)
+        for (row in listOf(null, event.copy(isCompleted = true), event.copy(callNotified = true),
+            event.copy(callReminderEnabled = false), event.copy(scheduledCallEpochMillis = null),
+            event.copy(scheduledCallEpochMillis = 1500), event.copy(eventEpochMillis = 3000), event)) {
+            io.mockk.coEvery { repo.getEventById(1L) } returns row
+            receiver.handleAlarmReceive(ctx, intent)
+        }
+        assertEquals(listOf("Revised"), posts)
     }
 
     @Test

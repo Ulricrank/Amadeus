@@ -128,7 +128,13 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND) {
             @Suppress("DEPRECATION")
-            val file = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+            val file = runCatching {
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                } else {
+                    intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? android.net.Uri
+                }
+            }.getOrNull()
             if (file?.scheme == "content" && intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 &&
                 file.authority != android.provider.ContactsContract.AUTHORITY) {
                 mainViewModel.selectDocument(file)
@@ -136,6 +142,7 @@ class MainActivity : ComponentActivity() {
             }
             setIntent(Intent(this, MainActivity::class.java))
         } else if (intent?.action == AmadeusQuickTileService.ACTION_QUICK_TALK) {
+            setIntent(Intent(this, MainActivity::class.java))
             mainViewModel.triggerQuickTalkEntry()
         }
     }
