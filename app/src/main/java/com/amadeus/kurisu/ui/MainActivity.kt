@@ -126,7 +126,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == AmadeusQuickTileService.ACTION_QUICK_TALK) {
+        if (intent?.action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val file = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+            if (file?.scheme == "content" && intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 &&
+                file.authority != android.provider.ContactsContract.AUTHORITY) {
+                mainViewModel.selectDocument(file)
+                mainViewModel.triggerQuickTalkEntry()
+            }
+            setIntent(Intent(this, MainActivity::class.java))
+        } else if (intent?.action == AmadeusQuickTileService.ACTION_QUICK_TALK) {
             mainViewModel.triggerQuickTalkEntry()
         }
     }

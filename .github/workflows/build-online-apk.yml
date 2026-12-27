@@ -41,12 +41,16 @@ jobs:
           apk=app/build/outputs/apk/debug/app-debug.apk
           unzip -tq "$apk"
           unzip -p "$apk" AndroidManifest.xml > /dev/null
+          signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs "$apk" | tee "$RUNNER_TEMP/amadeus-cert.txt"
+          grep 'certificate SHA-256 digest' "$RUNNER_TEMP/amadeus-cert.txt" >> "$GITHUB_STEP_SUMMARY"
           python3 - <<'PYTEST'
           import os
           import pathlib
           import xml.etree.ElementTree as ET
           suites = [ET.parse(p).getroot() for p in pathlib.Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")]
           totals = {k: sum(int(s.get(k, 0)) for s in suites) for k in ("tests", "skipped", "errors", "failures")}
+          print("Unit test totals", totals)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               print("Unit tests:", totals, file=summary)
           if totals["tests"] <= totals["skipped"] or totals["errors"] or totals["failures"]:

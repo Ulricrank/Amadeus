@@ -564,6 +564,8 @@ fun MainScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                DocumentAction(viewModel)
+                ContactsAction()
                 QuickAudioChip(label = "ROUTINE", active = true, onClick = { showRoutine = true })
                 QuickAudioChip(label = "SVEGLIE E TIMER", active = true, onClick = { showClock = true })
                 QuickAudioChip(label = "CHAT", active = true, onClick = { readChat = true })

@@ -236,4 +236,14 @@ class GeminiApiLlmBackendTest {
         // Hook registration or cancellation never throws
         assertTrue(cancelInvoked || job.isCancelled)
     }
+    @Test fun inlineFileOnlyAppearsInCurrentTurn() {
+        val backend = GeminiApiLlmBackend(apiKeyManager, settingsRepo, mockk<GeminiHttpClient>())
+        val input = LlmTurnInput("sys", emptyList(), "leggi", "leggi",
+            attachment = com.amadeus.kurisu.core.llm.InlineDocument("text/plain", "YWJj"))
+        val parts = JSONObject(backend.buildGenerateContentPayload(input)).getJSONArray("contents")
+            .getJSONObject(0).getJSONArray("parts")
+        assertEquals("text/plain", parts.getJSONObject(0).getJSONObject("inline_data").getString("mime_type"))
+        assertEquals("leggi", parts.getJSONObject(1).getString("text"))
+        assertFalse(backend.buildGenerateContentPayload(input.copy(attachment = null)).contains("inline_data"))
+    }
 }

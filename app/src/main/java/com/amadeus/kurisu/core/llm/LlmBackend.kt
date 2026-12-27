@@ -7,12 +7,14 @@ enum class AiEngineMode {
     LOCAL_GGUF
 }
 
+data class InlineDocument(val mime: String, val base64: String)
 data class LlmTurnInput(
     val systemPrompt: String,
     val history: List<LlmPromptBuilder.ChatMessage>,
     val userMessage: String,
     val formattedPrompt: String = LlmPromptBuilder.formatPrompt(history, userMessage),
-    val maxTokens: Int = 512
+    val maxTokens: Int = 512,
+    val attachment: InlineDocument? = null
 )
 
 /**

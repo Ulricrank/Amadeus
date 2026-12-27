@@ -468,6 +468,10 @@ class GeminiApiLlmBackend internal constructor(
         contents.put(JSONObject().apply {
             put("role", "user")
             put("parts", JSONArray().apply {
+                input.attachment?.let { doc ->
+                    put(JSONObject().put("inline_data", JSONObject()
+                        .put("mime_type", doc.mime).put("data", doc.base64)))
+                }
                 put(JSONObject().put("text", input.userMessage))
             })
         })
