@@ -157,7 +157,8 @@ class RoutineEngine @Inject constructor(
         activeSessionId: String,
         settingsOverride: AudioSettingsState? = null,
         zoneId: ZoneId = ZoneId.systemDefault(),
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        allowCloudRecap: Boolean = false
     ): BuonanotteResult = withContext(Dispatchers.IO) {
         val settings = settingsOverride ?: audioSettingsRepository.getSnapshot()
         val sandbox = settings.zeroActionSandboxEnabled || !settings.assistantActionsEnabled
@@ -174,7 +175,7 @@ class RoutineEngine @Inject constructor(
         var recapText = ""
         var proposal: PendingProfileUpdateProposal? = null
 
-        if (settings.aiEngineMode == AiEngineMode.CLOUD_API && todayTranscript.isNotBlank()) {
+        if (allowCloudRecap && settings.aiEngineMode == AiEngineMode.CLOUD_API && todayTranscript.isNotBlank()) {
             val llmResult = requestNightRecapAndProposal(
                 transcript = todayTranscript,
                 currentProfile = currentProfile
@@ -249,7 +250,7 @@ Rispondi SOLO con un oggetto JSON valido con questi 3 campi:
 }"""
         val usr = buildString {
             append("Profilo utente attuale:\n")
-            append(currentProfile.userBio.ifBlank { "(vuoto)" }.take(1500))
+            append(currentProfile.userBio.ifBlank { "(vuoto)" }.take(UserProfileRepository.MAX_USER_BIO_CHARS))
             append("\n\nConversazioni di oggi:\n")
             append(transcript)
         }

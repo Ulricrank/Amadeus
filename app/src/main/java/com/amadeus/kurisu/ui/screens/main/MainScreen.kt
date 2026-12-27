@@ -133,6 +133,8 @@ fun MainScreen(
     val activeSession by viewModel.activeSessionId.collectAsStateWithLifecycle()
     val voiceStatus   by viewModel.voiceStatusMessage.collectAsStateWithLifecycle()
 
+    var showRoutine by remember { mutableStateOf(false) }
+    RoutineDialogs(viewModel, showRoutine) { showRoutine = false }
     var showClock by remember { mutableStateOf(false) }
     if (showClock) ClockDialog { showClock = false }
     var showBackup by remember { mutableStateOf(false) }
@@ -562,6 +564,7 @@ fun MainScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                QuickAudioChip(label = "ROUTINE", active = true, onClick = { showRoutine = true })
                 QuickAudioChip(label = "SVEGLIE E TIMER", active = true, onClick = { showClock = true })
                 QuickAudioChip(label = "CHAT", active = true, onClick = { readChat = true })
                 QuickAudioChip(label = if (audioSettings.reviewSpeech) "RIVEDI E INVIA" else "SOLO AUDIO",

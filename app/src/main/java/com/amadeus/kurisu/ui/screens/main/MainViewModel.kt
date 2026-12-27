@@ -100,7 +100,8 @@ class MainViewModel @Inject constructor(
     private val chatSessionDao: ChatSessionDao,
     private val onnxVoiceLibraryManager: OnnxVoiceLibraryManager,
     private val myNotesRepository: MyNotesRepository,
-    private val amadeusCallScheduler: AmadeusCallScheduler
+    private val amadeusCallScheduler: AmadeusCallScheduler,
+    private val routines: com.amadeus.kurisu.core.tools.RoutineEngine
 ) : ViewModel() {
 
     companion object {
@@ -554,6 +555,87 @@ class MainViewModel @Inject constructor(
 
     // ── Full End-to-End Inference + Tool Router + Parallel TTS ────────────────
 
+    private val _nightConsent = MutableStateFlow(false)
+    val nightConsent = _nightConsent.asStateFlow()
+    private val _proposal = MutableStateFlow<com.amadeus.kurisu.core.tools.RoutineEngine.PendingProfileUpdateProposal?>(null)
+    val proposal = _proposal.asStateFlow()
+
+    fun decideProfile(accept: Boolean) {
+        val pending = _proposal.value ?: return
+        _proposal.value = null
+        if (accept) viewModelScope.launch {
+            val current = userProfileRepository.getSnapshot()
+            if (current.userBio == pending.currentBio && current.userName == pending.currentUserName) {
+                userProfileRepository.saveProfile(current.userName, pending.proposedBioUpdate)
+            } else _currentSubtitle.value = "Il profilo è cambiato. Proposta scartata."
+        }
+    }
+
+    fun cancelNight() { _nightConsent.value = false }
+
+    fun finishNight(cloud: Boolean) {
+        if (!_nightConsent.value) return
+        _nightConsent.value = false
+        val session = _activeSessionId.value
+        viewModelScope.launch {
+            runCatching { routines.runBuonanotteManual(session, allowCloudRecap = cloud) }
+                .onSuccess {
+                    _proposal.value = it.profileProposal
+                    showPrivateAnswer(it.spokenRecap)
+                }.onFailure { _currentSubtitle.value = "Routine serale non completata." }
+        }
+    }
+
+    fun saveRoutineOptions(city: String, morning: Boolean, night: Boolean) {
+        viewModelScope.launch {
+            if (city.trim() != audioSettings.value.weatherCity) {
+                audioSettingsRepository.setWeatherLocation(city, null, null)
+            }
+            audioSettingsRepository.setDndAutomation(morning, night)
+        }
+    }
+
+    private suspend fun showPrivateAnswer(answer: String) {
+        _currentSubtitle.value = answer
+        _uiState.value = UiState.Idle
+        visualStateMachine.resetToIdle()
+        if (!audioSettings.value.silentModeEnabled && !_isRealCallIncoming.value) {
+            val epoch = ttsEngine.beginNewSession()
+            ttsEngine.enqueueSentence(answer, epoch)
+        }
+    }
+
+    private suspend fun localAnswer(input: String): String? {
+        val q = input.trim().lowercase(java.util.Locale.ITALIAN).trimEnd('?', '.', '!')
+        if (q in setOf("buongiorno kurisu", "buongiorno amadeus", "buongiorno", "buonanotte kurisu", "buonanotte amadeus", "buonanotte")
+            && (audioSettings.value.zeroActionSandboxEnabled || !audioSettings.value.assistantActionsEnabled)) {
+            return "Routine disattivate in modalità solo chat."
+        }
+        return when (q) {
+            "che impegni ho oggi", "che impegni ho domani", "cosa devo fare oggi", "cosa devo fare domani" -> {
+                val date = java.time.LocalDate.now().plusDays(if (q.endsWith("domani")) 1L else 0L)
+                val format = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                myNotesRepository.getEventsForDate(date).filterNot { it.isCompleted }
+                    .joinToString(". ") {
+                        val time = java.time.Instant.ofEpochMilli(it.eventEpochMillis).atZone(java.time.ZoneId.systemDefault())
+                        time.format(format) + " " + it.title
+                    }.ifBlank { "Nessun impegno da completare." }
+            }
+            "cosa devo comprare", "cosa devo ancora comprare", "leggi la lista della spesa" ->
+                myNotesRepository.shoppingItems.first().filterNot { it.isChecked }.joinToString(", ") { it.name }
+                    .ifBlank { "Hai già preso tutto." }
+            "leggi le mie note", "leggi le note rapide" ->
+                myNotesRepository.quickNotes.first().take(5).joinToString(". ") { it.title + ". " + it.content }
+                    .take(2000).ifBlank { "Nessuna nota rapida." }
+            "buongiorno kurisu", "buongiorno amadeus", "buongiorno" -> routines.runBuongiorno().fallbackSpokenText
+            "buonanotte kurisu", "buonanotte amadeus", "buonanotte" -> {
+                _nightConsent.value = true
+                "Come vuoi concludere la giornata?"
+            }
+            else -> null
+        }
+    }
+
     private val _draft = MutableStateFlow<String?>(null)
     val draft = _draft.asStateFlow()
     fun consumeDraft() { _draft.value = null }
@@ -657,6 +739,15 @@ class MainViewModel @Inject constructor(
                         }
                     }
                     val textOnly = retryOf != null || settingsNow.zeroActionSandboxEnabled || !settingsNow.assistantActionsEnabled
+                    if (retryOf == null) {
+                        val local = localAnswer(cleanedInput)
+                        if (local != null) {
+                            // Private agenda, notes and shopping results must stay out of future cloud history.
+                            showPrivateAnswer(local)
+                            turnCompleted = true
+                            return@withTimeout
+                        }
+                    }
                     persistUserTurn(sessionId, cleanedInput)
 
                     // 2. Zero-token local Macro Fast-Path (time, date, calculator, flashlight)
@@ -673,23 +764,23 @@ class MainViewModel @Inject constructor(
                         rememberMessage(LlmPromptBuilder.ChatMessage(isUser = true, text = cleanedInput))
                         visualStateMachine.onPoseAndMoodParsed(fastPathMatch.pose, fastPathMatch.mood)
 
-                        if (fastPathMatch.toolCall != null && !settingsNow.zeroActionSandboxEnabled) {
-                            handleToolCallExecution(fastPathMatch.toolCall)
-                        }
-
-                        _currentSubtitle.value = fastPathMatch.spokenText
+                        val response = fastPathMatch.toolCall?.let { handleToolCallExecution(it) }
+                        val spoken = if (response != null && (!response.success ||
+                            fastPathMatch.toolCall is ToolCall.GetDeviceStatus || fastPathMatch.toolCall is ToolCall.RunRoutine))
+                            response.message else fastPathMatch.spokenText
+                        _currentSubtitle.value = spoken
                         if (settingsNow.silentModeEnabled) {
                             _uiState.value = UiState.Idle
                             visualStateMachine.onTurnFinishedWithoutSpeech()
                         } else {
                             _uiState.value = UiState.Speaking(fastPathMatch.spokenText)
-                            ttsEngine.enqueueSentence(fastPathMatch.spokenText, currentTtsEpoch)
+                            ttsEngine.enqueueSentence(spoken, currentTtsEpoch)
                         }
 
-                        rememberMessage(LlmPromptBuilder.ChatMessage(isUser = false, text = fastPathMatch.spokenText))
+                        rememberMessage(LlmPromptBuilder.ChatMessage(isUser = false, text = spoken))
                         persistAssistantTurn(
                             sessionId = sessionId,
-                            spokenText = fastPathMatch.spokenText,
+                            spokenText = spoken,
                             mood = fastPathMatch.mood,
                             toolName = fastPathMatch.toolCall?.name.orEmpty()
                         )

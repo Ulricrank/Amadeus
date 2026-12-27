@@ -215,7 +215,8 @@ class MainViewModelEndToEndTest {
             chatSessionDao = chatSessionDao,
             onnxVoiceLibraryManager = onnxVoiceLibraryManager,
             myNotesRepository = myNotesRepository,
-            amadeusCallScheduler = amadeusCallScheduler
+            amadeusCallScheduler = amadeusCallScheduler,
+            routines = mockk(relaxed = true)
         )
     }
 

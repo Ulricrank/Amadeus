@@ -206,7 +206,13 @@ class OpenMeteoAndRoutinesTest {
             assertTrue(brief.fallbackSpokenText.contains("ombrello consigliato"))
 
             // 2. Manual Buonanotte cleans ONLY cacheDir, leaves filesDir intact, and NEVER calls saveProfile automatically
+            val localNight = engine.runBuonanotteManual(
+                activeSessionId = "main_session", settingsOverride = settingsState,
+                zoneId = zone, nowMillis = morningMs + 12 * 3_600_000L
+            )
+            assertTrue(localNight.profileProposal == null)
             val night = engine.runBuonanotteManual(
+                allowCloudRecap = true,
                 activeSessionId = "main_session",
                 settingsOverride = settingsState,
                 zoneId = zone,
