@@ -181,72 +181,44 @@ class DatabaseKeyManagerTest {
     }
 
     @Test
-    fun testCorruptedTruncatedAndTamperedEnvelopesRecoverCleanly() {
+    fun unreadableEnvelopeNeverReplacesExistingData() {
         val prefs = InMemorySharedPreferences()
-        val masterKey = generateJceAes256Key()
-        val keyBackend = object : DatabaseKeyManager.KeyStoreBackend {
-            override fun getOrCreateMasterKey(): SecretKey = masterKey
-            override fun regenerateMasterKey(): SecretKey = masterKey
+        val key = generateJceAes256Key()
+        val backend = object : DatabaseKeyManager.KeyStoreBackend {
+            override fun getOrCreateMasterKey() = key
+            override fun regenerateMasterKey(): SecretKey = error("Unexpected rotation")
         }
-
-        var resetCount = 0
-
-        // Case 1: Malformed Base64 string in preferences
-        prefs.store[DatabaseKeyManager.PREF_ENVELOPE_V1] = "%%%NOT_VALID_BASE64%%%"
-        val recoveredBadBase64 = DatabaseKeyManager.getOrCreateDatabaseKeyInternal(
-            prefs = prefs,
-            keyStoreBackend = keyBackend,
-            cipherBackend = DatabaseKeyManager.DefaultGcmCipherBackend,
-            onCorruptEnvelopeReset = { resetCount++ }
+        fun open() = DatabaseKeyManager.getOrCreateDatabaseKeyInternal(
+            prefs, backend, DatabaseKeyManager.DefaultGcmCipherBackend, databaseExists = true
         )
-        assertEquals(32, recoveredBadBase64.size)
-        assertEquals(1, resetCount)
-
-        // Normal launch right after recovery must return the regenerated key consistently
-        assertArrayEquals(
-            recoveredBadBase64,
-            DatabaseKeyManager.getOrCreateDatabaseKeyInternal(
-                prefs = prefs,
-                keyStoreBackend = keyBackend,
-                cipherBackend = DatabaseKeyManager.DefaultGcmCipherBackend
-            )
-        )
-
-        // Case 2: Truncated envelope bytes
-        prefs.store[DatabaseKeyManager.PREF_ENVELOPE_V1] =
-            Base64.getEncoder().encodeToString(byteArrayOf(12, 1, 2, 3))
-        val recoveredTruncated = DatabaseKeyManager.getOrCreateDatabaseKeyInternal(
-            prefs = prefs,
-            keyStoreBackend = keyBackend,
-            cipherBackend = DatabaseKeyManager.DefaultGcmCipherBackend,
-            onCorruptEnvelopeReset = { resetCount++ }
-        )
-        assertEquals(32, recoveredTruncated.size)
-        assertEquals(2, resetCount)
-
-        // Case 3: Valid envelope length, tampered GCM ciphertext/auth tag
-        val fakePacked = ByteArray(1 + 12 + 48).apply {
-            this[0] = 12.toByte()
-            fill(0x5A, 1)
+        val name = DatabaseKeyManager.PREF_ENVELOPE_V1
+        assertTrue(runCatching { open() }.isFailure)
+        assertFalse(prefs.contains(name))
+        val badTag = ByteArray(61) { 90 }.also { it[0] = 12 }
+        for (invalid in listOf("", "%%%", "DAEC", Base64.getEncoder().encodeToString(badTag))) {
+            prefs.store[name] = invalid
+            assertTrue(runCatching { open() }.isFailure)
+            assertEquals(invalid, prefs.getString(name, null))
         }
-        prefs.store[DatabaseKeyManager.PREF_ENVELOPE_V1] =
-            Base64.getEncoder().encodeToString(fakePacked)
-        val recoveredBadTag = DatabaseKeyManager.getOrCreateDatabaseKeyInternal(
-            prefs = prefs,
-            keyStoreBackend = keyBackend,
-            cipherBackend = DatabaseKeyManager.DefaultGcmCipherBackend,
-            onCorruptEnvelopeReset = { resetCount++ }
+    }
+
+    @Test
+    fun temporarilyUnavailableKeyCanBeRetriedWithoutDataLoss() {
+        val prefs = InMemorySharedPreferences()
+        var unavailable = false
+        val key = generateJceAes256Key()
+        val backend = object : DatabaseKeyManager.KeyStoreBackend {
+            override fun getOrCreateMasterKey() = key.also { check(!unavailable) }
+            override fun regenerateMasterKey(): SecretKey = error("Unexpected rotation")
+        }
+        fun open() = DatabaseKeyManager.getOrCreateDatabaseKeyInternal(
+            prefs, backend, DatabaseKeyManager.DefaultGcmCipherBackend
         )
-        assertEquals(32, recoveredBadTag.size)
-        assertEquals(3, resetCount)
-        assertArrayEquals(
-            recoveredBadTag,
-            DatabaseKeyManager.getOrCreateDatabaseKeyInternal(
-                prefs = prefs,
-                keyStoreBackend = keyBackend,
-                cipherBackend = DatabaseKeyManager.DefaultGcmCipherBackend
-            )
-        )
+        val original = open()
+        unavailable = true
+        assertTrue(runCatching { open() }.isFailure)
+        unavailable = false
+        assertArrayEquals(original, open())
     }
 
     @Test

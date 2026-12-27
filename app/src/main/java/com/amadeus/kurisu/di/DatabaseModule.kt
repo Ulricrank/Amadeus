@@ -20,6 +20,7 @@ object DatabaseModule {
     fun provideAmadeusDatabase(
         @ApplicationContext context: Context
     ): AmadeusDatabase {
+        net.sqlcipher.database.SQLiteDatabase.loadLibs(context)
         val key = DatabaseKeyManager.getOrCreateDatabaseKey(context)
         return AmadeusDatabase.getInstance(context, key)
     }

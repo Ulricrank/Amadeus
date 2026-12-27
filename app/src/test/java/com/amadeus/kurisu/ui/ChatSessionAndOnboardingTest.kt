@@ -42,7 +42,8 @@ class ChatSessionAndOnboardingTest {
     fun testUserProfileTruncationAndConditionalFormatting() {
         assertNull(UserProfileRepository.formatPromptBlock(UserProfile("", "   ")))
 
-        val hugeBio = "x".repeat(2500)
+        assertEquals(7000, UserProfileRepository.MAX_USER_BIO_CHARS)
+        val hugeBio = "x".repeat(7500)
         val sanitized = UserProfileRepository.sanitizeBio(hugeBio)
         assertEquals(UserProfileRepository.MAX_USER_BIO_CHARS, sanitized.length)
 

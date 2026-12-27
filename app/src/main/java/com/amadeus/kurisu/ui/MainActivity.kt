@@ -54,13 +54,39 @@ class MainActivity : ComponentActivity() {
     lateinit var kurisuFrameCache: KurisuFrameCache
 
     @Inject
-    lateinit var spamRepository: SpamBlacklistRepository
+    lateinit var spamProvider: dagger.Lazy<SpamBlacklistRepository>
+
+    @Inject lateinit var dbProvider: dagger.Lazy<com.amadeus.kurisu.data.database.AmadeusDatabase>
+    private var ready = false
 
     private val mainViewModel: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        lifecycleScope.launch {
+            val opened = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching { dbProvider.get().openHelper.writableDatabase.isOpen }.getOrDefault(false)
+            }
+            if (!opened) {
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Archivio non disponibile")
+                    .setMessage("Impossibile aprire i dati. Nessun ripristino automatico. Sblocca il telefono e riprova. Non disinstallare Amadeus e non cancellarne i dati.")
+                    .setCancelable(false)
+                    .setPositiveButton("Riprova") { _, _ -> recreate() }
+                    .setNegativeButton("Esci") { _, _ -> finish() }
+                    .show()
+                return@launch
+            }
+            ready = true
+            startAmadeus()
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                mainViewModel.onHostResumed()
+            }
+        }
+    }
+
+    private fun startAmadeus() {
         // ── Import and verify external assets on background thread ────────────
         lifecycleScope.launch(Dispatchers.IO) {
             AssetImporter.importAll(applicationContext)
@@ -78,7 +104,7 @@ class MainActivity : ComponentActivity() {
                     AmadeusNavHost(
                         mainViewModel = mainViewModel,
                         frameCache = kurisuFrameCache,
-                        spamRepository = spamRepository,
+                        spamRepository = spamProvider.get(),
                         onExitApp = { finish() }
                     )
                 }
@@ -89,12 +115,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        if (ready) handleIncomingIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
-        mainViewModel.onHostResumed()
+        if (ready) mainViewModel.onHostResumed()
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

@@ -31,7 +31,7 @@ class UserProfileRepository @Inject constructor(
         val KEY_USER_BIO = stringPreferencesKey("user_profile_bio")
 
         const val MAX_USER_NAME_CHARS = 80
-        const val MAX_USER_BIO_CHARS = 1_500
+        const val MAX_USER_BIO_CHARS = 7_000
 
         fun sanitizeName(raw: String): String =
             raw.trim().take(MAX_USER_NAME_CHARS)

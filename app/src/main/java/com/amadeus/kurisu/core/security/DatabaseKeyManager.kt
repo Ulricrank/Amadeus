@@ -42,6 +42,7 @@ object DatabaseKeyManager {
 
     internal interface KeyStoreBackend {
         fun getOrCreateMasterKey(): SecretKey
+        fun existingMasterKey(): SecretKey = getOrCreateMasterKey()
         fun regenerateMasterKey(): SecretKey
     }
 
@@ -60,6 +61,13 @@ object DatabaseKeyManager {
     }
 
     private object AndroidKeyStoreBackend : KeyStoreBackend {
+        override fun existingMasterKey(): SecretKey {
+            val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            return checkNotNull(store.getKey(KEY_ALIAS, null) as? SecretKey) {
+                "Chiave del dispositivo non disponibile"
+            }
+        }
+
         override fun getOrCreateMasterKey(): SecretKey {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             if (keyStore.containsAlias(KEY_ALIAS)) {
@@ -124,7 +132,7 @@ object DatabaseKeyManager {
     /**
      * Returns the persistent 32-byte SQLCipher key, unwrapping the encrypted envelope
      * from private [SharedPreferences] (`MODE_PRIVATE`) via AndroidKeyStore, or generating
-     * and enveloping a new random 32-byte key on first launch or corruption recovery.
+     * and enveloping a new random 32-byte key on first launch only.
      */
     @Synchronized
     fun getOrCreateDatabaseKey(context: Context): ByteArray {
@@ -134,10 +142,8 @@ object DatabaseKeyManager {
             prefs = prefs,
             keyStoreBackend = AndroidKeyStoreBackend,
             cipherBackend = DefaultGcmCipherBackend,
-            onCorruptEnvelopeReset = {
-                // If an unreadable encrypted DB file existed alongside a corrupted envelope,
-                // reset the DB file cleanly so SQLCipher recreates instead of crashing on open.
-                runCatching { appContext.deleteDatabase(DB_FILE_NAME) }
+            databaseExists = listOf("", "-wal", "-shm", "-journal").any {
+                appContext.getDatabasePath(DB_FILE_NAME + it).exists()
             }
         )
     }
@@ -147,36 +153,19 @@ object DatabaseKeyManager {
         keyStoreBackend: KeyStoreBackend,
         cipherBackend: GcmCipherBackend,
         secureRandom: SecureRandom = SecureRandom(),
-        onCorruptEnvelopeReset: () -> Unit = {}
+        databaseExists: Boolean = false
     ): ByteArray {
-        val storedEnvelope = prefs.getString(PREF_ENVELOPE_V1, null)
-        val hasStoredEnvelope = !storedEnvelope.isNullOrBlank()
-
-        var masterKey = keyStoreBackend.getOrCreateMasterKey()
-
-        if (hasStoredEnvelope) {
-            try {
-                val packed = Base64.getDecoder().decode(storedEnvelope)
-                val decodedPair = unpackEnvelope(packed)
-                if (decodedPair != null) {
-                    val (iv, ciphertext) = decodedPair
-                    val unwrapped = cipherBackend.decrypt(masterKey, iv, ciphertext)
-                    if (unwrapped.size == DB_KEY_LENGTH_BYTES) {
-                        return unwrapped
-                    }
-                    Log.w(TAG, "Decrypted DB key length mismatch (${unwrapped.size}); regenerating cleanly")
-                } else {
-                    Log.w(TAG, "Corrupted DB key envelope header/length; regenerating cleanly")
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to unwrap stored DB key envelope (${e.javaClass.simpleName}); regenerating cleanly")
+        val stored = prefs.getString(PREF_ENVELOPE_V1, null)
+        if (stored != null) {
+            val (iv, encrypted) = checkNotNull(unpackEnvelope(Base64.getDecoder().decode(stored))) {
+                "Formato della chiave non valido"
             }
-
-            prefs.edit().remove(PREF_ENVELOPE_V1).commit()
-            onCorruptEnvelopeReset()
+            val key = cipherBackend.decrypt(keyStoreBackend.existingMasterKey(), iv, encrypted)
+            check(key.size == DB_KEY_LENGTH_BYTES)
+            return key
         }
-
-        // First launch or recovery: generate fresh random 32-byte key and wrap via Keystore
+        check(!databaseExists) { "Archivio presente senza chiave. Nessun dato modificato." }
+        var masterKey = keyStoreBackend.getOrCreateMasterKey()
         val freshDbKey = ByteArray(DB_KEY_LENGTH_BYTES).also { secureRandom.nextBytes(it) }
 
         val (generatedIv, encryptedKey) = try {
@@ -190,9 +179,9 @@ object DatabaseKeyManager {
         val packed = packEnvelope(generatedIv, encryptedKey)
         val encoded = Base64.getEncoder().encodeToString(packed)
 
-        prefs.edit()
-            .putString(PREF_ENVELOPE_V1, encoded)
-            .commit()
+        check(prefs.edit().putString(PREF_ENVELOPE_V1, encoded).commit()) {
+            "Impossibile salvare la chiave del database"
+        }
 
         return freshDbKey
     }
