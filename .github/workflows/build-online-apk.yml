@@ -47,7 +47,7 @@ jobs:
           unzip -tq "$preview"
           "$signer" verify --print-certs "$preview"
           "$(dirname "$signer")/aapt" dump badging "$preview" > "$RUNNER_TEMP/preview.txt"
-          grep "^package: name='com.amadeus.kurisu.online.preview'" "$RUNNER_TEMP/preview.txt"
+          grep "^package: name='com.amadeus.kurisu.online.preview2'" "$RUNNER_TEMP/preview.txt"
           grep 'certificate SHA-256 digest' "$RUNNER_TEMP/amadeus-cert.txt" >> "$GITHUB_STEP_SUMMARY"
           python3 - <<'PYTEST'
           import os
@@ -77,3 +77,60 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
           if-no-files-found: error
+
+  android-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+
+    steps:
+      - name: Detect Git object format
+        run: |
+          case ${#GITHUB_SHA} in
+            64) echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV" ;;
+            40) echo "GIT_DEFAULT_HASH=sha1" >> "$GITHUB_ENV" ;;
+            *) exit 1 ;;
+          esac
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build preview for the emulator
+        run: ./gradlew -PemulatorTests=true assemblePreview assemblePreviewAndroidTest --no-daemon
+
+      - name: Boot Android 14 and run integration tests
+        timeout-minutes: 9
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          img='system-images;android-34;google_apis;x86_64'
+          sdkmanager "platform-tools" "emulator" "$img"
+          echo no | avdmanager create avd --name test --package "$img" --force
+          "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 -camera-back none -camera-front none >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell input keyevent 82
+          adb install -r -t app/build/outputs/apk/preview/app-preview.apk
+          adb install -r -t app/build/outputs/apk/androidTest/preview/app-preview-androidTest.apk
+          app=com.amadeus.kurisu.online.preview2
+          adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
+          adb shell appops set "$app" SCHEDULE_EXACT_ALARM allow
+          adb shell am instrument -w "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/tests.txt"
+          grep -E '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/tests.txt"
+
+      - name: Collect emulator diagnostics
+        if: failure()
+        run: |
+          tail -50 "$RUNNER_TEMP/emulator.log" || true
+          timeout 10 adb logcat -d -b crash || true

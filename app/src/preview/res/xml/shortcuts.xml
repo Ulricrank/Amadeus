@@ -8,7 +8,7 @@
         android:shortcutLongLabel="@string/shortcut_talk_long">
         <intent
             android:action="com.amadeus.kurisu.ACTION_QUICK_TALK"
-            android:targetPackage="com.amadeus.kurisu.online.preview"
+            android:targetPackage="com.amadeus.kurisu.online.preview2"
             android:targetClass="com.amadeus.kurisu.ui.MainActivity" />
     </shortcut>
 </shortcuts>

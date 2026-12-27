@@ -4,7 +4,7 @@ Il ramo Android online usa Gemini, il riconoscimento vocale Android e il motore 
 
 ## Dati e aggiornamenti
 
-La variante **Amadeus Prova** (com.amadeus.kurisu.online.preview) ha un archivio separato e può coesistere con com.amadeus.kurisu.online.debug. Usarla con dati di prova. Non eredita i dati dalla versione precedente. Le firme di build successive possono cambiare anche per questa variante.
+La variante **Amadeus Prova 2** (com.amadeus.kurisu.online.preview2) ha un archivio separato e può coesistere con com.amadeus.kurisu.online.debug. Usarla con dati di prova. Non eredita i dati dalla versione precedente. Le firme di build successive possono cambiare anche per questa variante.
 
 - Lo schema Room resta alla versione 5. Nel repository non è stato trovato uno schema 6 con cui verificare la compatibilità. Prima di introdurre un'altra versione recuperare lo schema originario e provare la migrazione su copie con dati sintetici. Non usare migrazioni distruttive.
 - Se la chiave manca con un database presente o la decifratura fallisce, l'app interrompe l'apertura. Sbloccare il telefono e riprovare. Non cancellare i dati, non disinstallare e non rigenerare la chiave.

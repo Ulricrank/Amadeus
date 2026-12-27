@@ -12,6 +12,8 @@ android {
     namespace = "com.amadeus.kurisu"
     compileSdk = 35
 
+    testBuildType = "preview"
+
     defaultConfig {
         applicationId = "com.amadeus.kurisu.online"
         minSdk = 29
@@ -25,7 +27,7 @@ android {
         }
 
         ndk {
-            abiFilters += "arm64-v8a"
+            abiFilters += if (project.providers.gradleProperty("emulatorTests").isPresent) "x86_64" else "arm64-v8a"
         }
     }
 
@@ -49,7 +51,7 @@ android {
         }
         create("preview") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".preview"
+            applicationIdSuffix = ".preview2"
             versionNameSuffix = "-preview"
             matchingFallbacks += listOf("debug")
         }
@@ -94,6 +96,9 @@ android {
 }
 
 dependencies {
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation(libs.junit)
     // ── AndroidX Core ──────────────────────────────────────────────────────
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
